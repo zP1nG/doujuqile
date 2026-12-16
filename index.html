@@ -7,7 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https:; base-uri 'none'; form-action 'none'; object-src 'none'">
 <title>都聚齐了</title>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=07f0323-2">
 </head>
 <body>
 <div id="app">
@@ -23,12 +23,11 @@
     <button class="primary" id="enter" disabled>进入聚齐记录</button>
    </form>
    <p id="explain" aria-live="polite">正在检查共享入口…</p>
-   <div class="localChoice"><button type="button" id="trial">本机体验</button><button type="button" id="load">打开本机 JSON 备份</button></div>
    <noscript>需要允许 JavaScript 才能使用。</noscript>
   </div>
  </main>
 </div>
-<div id="sheet" hidden></div><input id="importer" type="file" hidden accept=".json,application/json"><div id="notification" role="status" hidden></div>
-<script src="settings.js"></script><script src="main.js" defer></script>
+<div id="sheet" hidden></div><div id="notification" role="status" hidden></div>
+<script src="settings.js"></script><script src="main.js?v=07f0323-2" defer></script>
 </body>
 </html>

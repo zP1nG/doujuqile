@@ -6,10 +6,10 @@ const secretEntry=el('#phrase')
 const gateButton=el('#enter')
 if(!endpoint){
   secretEntry.disabled=true
-  explanation.textContent='共享入口尚未连接。可以先在本机试用，或打开自己的备份。'
+  explanation.textContent='共享服务尚未连接。'
 }else{
   gateButton.disabled=false
-  explanation.textContent='仅群成员可查看和编辑。口令请向群内管理员获取。'
+  explanation.textContent=''
 }
 let ticket='',starting=false
 // Nothing usable as a standalone bearer credential is written to browser storage.
@@ -102,54 +102,48 @@ async function call(path,body){
    return result.json()
  }finally{clearTimeout(t)}
 }
-async function start(mode,backup=null){
+async function start(mode,remembered=null){
  if(starting)return
  starting=true
- const local=mode==='local'
  let input=secretEntry.value
  secretEntry.value=''
  gateButton.disabled=true
  try{
-   explanation.textContent=local?'正在打开本机数据…':'正在核对群口令…'
+   explanation.textContent='正在核对群口令…'
    const device=mode==='cloud'&&remember.checked?await newDevice():null
-   const snap=local?(backup||{records:[],changes:[]}):mode==='resume'?await resume(backup):await call('/login',{phrase:input,publicKey:device?.publicKey})
+   const snap=mode==='resume'?await resume(remembered):await call('/login',{phrase:input,publicKey:device?.publicKey})
    input=''
-   if(!local){
-     if(!snap.session||!Array.isArray(snap.members?.core))throw Error('登录失败')
-     if(mode==='cloud'){
-      if(remember.checked){if(!await rememberDevice(snap,device)){await forgetDevice();setTimeout(()=>toast('此浏览器未能记住设备，本次登录仍可用'),600)}}
-      else await forgetDevice()
-     }
-     ticket=snap.session;delete snap.session
-     let deadline=Date.now()+snap.lifetime
-     const end=()=>{ticket='';location.reload()}
-     let refreshing=false
-     const refreshSession=async()=>{
-       if(!ticket||refreshing||leaving)return
-       refreshing=true
-       try{
-        const existing=await deviceStorage('read')
-        if(existing?.signer){
-         const fresh=await resume(existing)
-         if(!leaving){ticket=fresh.session;deadline=Date.now()+fresh.lifetime}
-        }
-       }catch{}finally{
-        refreshing=false
-        if(!leaving){if(Date.now()>=deadline)end();else setTimeout(refreshSession,Math.max(60000,deadline-Date.now()-900000))}
+    if(!snap.session||!Array.isArray(snap.members?.core))throw Error('登录失败')
+    if(mode==='cloud'){
+     if(remember.checked){if(!await rememberDevice(snap,device)){await forgetDevice();setTimeout(()=>toast('此浏览器未能记住设备，本次登录仍可用'),600)}}
+     else await forgetDevice()
+    }
+    ticket=snap.session;delete snap.session
+    let deadline=Date.now()+snap.lifetime
+    const end=()=>{ticket='';location.reload()}
+    let refreshing=false
+    const refreshSession=async()=>{
+      if(!ticket||refreshing||leaving)return
+      refreshing=true
+      try{
+       const existing=await deviceStorage('read')
+       if(existing?.signer){
+        const fresh=await resume(existing)
+        if(!leaving){ticket=fresh.session;deadline=Date.now()+fresh.lifetime}
        }
-     }
-     setTimeout(refreshSession,snap.lifetime-900000)
-     window.addEventListener('pageshow',e=>{if(e.persisted||Date.now()>=deadline)end()})
-     document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&Date.now()>=deadline)end()})
-   }
-   if(local&&(!Array.isArray(snap.records)||!Array.isArray(snap.changes)||backup&&backup.format!=='djql-1'))throw Error('请打开都聚齐了导出的 JSON 备份')
+      }catch{}finally{
+       refreshing=false
+       if(!leaving){if(Date.now()>=deadline)end();else setTimeout(refreshSession,Math.max(60000,deadline-Date.now()-900000))}
+      }
+    }
+    setTimeout(refreshSession,snap.lifetime-900000)
+    window.addEventListener('pageshow',e=>{if(e.persisted||Date.now()>=deadline)end()})
+    document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&Date.now()>=deadline)end()})
    explanation.textContent='正在加载地图和记录…'
    const geo=await fetch('./geo.json').then(r=>r.json())
-   const fallback={core:[...new Set(snap.records.flatMap(r=>r.people||[]))].filter(p=>/^[\p{L}0-9_-]{1,30}$/u.test(p)).slice(0,8),aliases:{},partners:{}}
-   const directory=snap.members||fallback
+   const directory=snap.members
    if(!Array.isArray(directory.core)||directory.core.length>8||directory.core.some(p=>typeof p!=='string'||!/^[\p{L}0-9_-]{1,30}$/u.test(p))||![directory.aliases,directory.partners].every(a=>a&&typeof a==='object'&&Object.values(a).every(t=>typeof t==='string')))throw Error('成员资料格式错误')
-   const seed=snap.records;const embeddedPhotos=local?snap.media||{}:{}
-   const syncService=local?null:{
+   const syncService={
      write:async(id,record,picture={})=>{
        const expected=snap.versions[id]||0
        const action=record===null?'delete':expected?(snap.records.some(r=>r.id===id)?'edit':'restore'):'add'
@@ -1484,18 +1478,11 @@ function statPage(rows){
 
 const $=s=>document.querySelector(s)
 const clone=x=>JSON.parse(JSON.stringify(x))
-let all=[],log=[],persistent=true
+let all=[],log=[]
 function readBundle(blob){
- if(blob.format!=='djql-1'||!Array.isArray(blob.records)||!Array.isArray(blob.changes))throw Error('请选择从这里导出的 JSON 文件')
+ if(blob.format!=='djql-1'||!Array.isArray(blob.records)||!Array.isArray(blob.changes))throw Error('共享记录格式错误')
  const verify=r=>{if(!r||typeof r.id!=='string'||!/^[a-zA-Z0-9_-]{1,60}$/.test(r.id))throw Error('记录编号无效');return {...sanitize(r),id:r.id}}
  const data=blob.records.map(verify)
- // An old backup may have only the partial guest list for a now confirmed event.
- for(const r of data){
-  const corrected=seed.find(x=>x.id===r.id&&x.start===r.start&&x.count===r.count&&x.kind===r.kind)
-  if(corrected&&r.kind==='story'&&r.extra.includes('待补姓名')&&corrected.people.length===r.count&&r.people.every(p=>corrected.people.includes(p))){
-   r.people=corrected.people.slice();r.extra=''
-  }
- }
  if(uniq(data.map(x=>x.id)).length!==data.length)throw Error('编号重复')
  const changes=blob.changes.map(x=>({date:String(x.date),old:x.old?verify(x.old):null,after:x.after?verify(x.after):null})).filter(e=>e.after||e.old)
  return {data,changes}
@@ -1515,26 +1502,17 @@ const citiesList=()=>rank(meetings(),r=>r.cities).map(([k])=>k)
 const tagsList=()=>rank(meetings(),r=>r.tags).map(([t])=>t)
 function toast(msg){clearTimeout(noticeTimer);$('#notification').textContent=msg;$('#notification').hidden=false;noticeTimer=setTimeout(()=>$('#notification').hidden=true,3000)}
 function goTop(){window.scrollTo(0,0)}
-function bundle(){return {format:'djql-1',members:directory,records:all,changes:log}}
-function save(){}
-function mutate(id,next){if(syncService)return saveCloud(id,next);
- const prev=get(id)||null
- log.unshift({date:new Date().toLocaleString('zh-CN'),old:prev,after:next})
- all=all.filter(r=>r.id!==id)
- if(next)all.push(next)
- save();close();resetFrame();render()
- if(persistent)toast(next?prev?'记录已更新':'已添加记录':'已删除，可在修改历史中恢复')
-}
+function mutate(id,next){return saveCloud(id,next)}
 function resetFrame(){camera=null;focusId='';clearInterval(timer);timer=null;frame=null;selectedPlace=''}
 function nav(k){return tabs.map(([id,i,t],idx)=>(idx===2&&k==='mobile'?btn('add',icon('plus',26),'newround','','记一场'):'')+btn('tab',icon(i,19)+t,id===page?'active':'',id)).join('')}
 function render(){
  const rr=matched()
  app.innerHTML=`<header><div class="wrap"><button class="brand" data-a="home">${logo}都聚齐了</button><nav class="desktop">${nav('desktop')}</nav><div class="tools">${iBtn('search','search','搜索记录')}${iBtn('menu','ellipsis','更多选项')}${btn('add',icon('plus')+'记一场','primary desktop')}</div></div></header>
- <main class="wrap">${!persistent?'<div class="preview">当前浏览器无法保存改动，离开前请导出 JSON。</div>':''}
+ <main class="wrap">
  ${page==='history'?historyPage(all):`
  ${mapBack&&page==='map'?btn('mapBack',icon('arrow-left',17)+'返回记录','textbtn back'):''}${back?btn('back',icon('arrow-left',17)+'返回'+(back.page==='map'?'地图':'统计'),'textbtn back'):''}
  ${searchOpen||f.q?`<div class="searchbox">${icon('search')}<input type="search" id="q" value="${esc(f.q)}" placeholder="搜索地点、成员、活动、备注…" aria-label="搜索">${iBtn('stopsearch','x','关闭搜索')}</div>`:''}
- <div class="syncstatus"><span>${local?"本机体验 · 离开前请导出 JSON":"群内共享"}</span>${local?"":btn("refresh","同步记录","textbtn")}</div><div id="summary">${summary(rr)}</div><div id="filters">${filters()}</div><div id="content">${content(rr)}</div>`}
+ <div class="syncstatus"><span>群内共享</span>${btn("refresh","同步记录","textbtn")}</div><div id="summary">${summary(rr)}</div><div id="filters">${filters()}</div><div id="content">${content(rr)}</div>`}
  <footer>都聚齐了　·　成员版</footer></main><nav class="mobile">${nav('mobile')}</nav>`
 }
 function content(rr){return page==='stats'?statPage(rr):page==='map'?mapPage(rr):timeline(rr)}
@@ -1684,25 +1662,12 @@ function drill(data,remember=true){
 }
 function menu(){
  const line=(k,i,v)=>btn(k,icon(i,19)+`<span>${v}</span>`+icon('chevron-right',16),'menuline')
- modal('更多',line('versions','history','修改历史与恢复')+(local?line('json','download','导出 JSON 备份'):'')+line('exit','arrow-left',local?'退出本机体验':'退出登录')+line('rules','info','统计口径与隐私')+
- `<p class="muted">${local?'当前为本机体验，数据不会上传。离开前请导出备份。':'所有成员都可以修改记录。移除照片后，私有仓库和历史中可能仍有副本。'}</p>`)
+ modal('更多',line('versions','history','修改历史与恢复')+line('exit','arrow-left','退出登录')+line('rules','info','统计口径与隐私')+
+ `<p class="muted">移除照片后，私有仓库和历史中可能仍有副本。</p>`)
 }
 function versions(){
  modal('修改历史',log.map(({date,old,after},i)=>`<div class="version"><div><b>${old?after?'编辑':'删除':'新增'} · ${esc(titleOf(old||after))}</b><small>${esc((old||after).start)}　${esc(date)}</small></div>${btn('recover','回退','secondary',i)}</div>`).join('')||'<p>还没有修改记录。</p>','',true)
 }
-async function exportFile(type){
- const media=['html','json'].includes(type)?await photoBackup(type==='json'):{}
- const rows=page==='history'?all.filter(r=>r.kind!=='meet'):matched()
- const values=r=>[r.start,r.end,kinds[r.kind],r.locations.map(p=>p.name).join('、'),r.cities.join('、'),r.people.join(' '),sizeOf(r)??'',r.tags.join(' '),r.missing.join(' '),r.extra,r.note]
- const quote=v=>'"'+String(v).replace(/^(\s*[=+@-])/,"'$1").replaceAll('"','""')+'"'
- const content=type==='json'?JSON.stringify({...bundle(),media},null,2):type==='txt'?rows.map(r=>values(r).filter((s,i)=>s&&i!==6&&(i!==1||r.end!==r.start)).join(' ')).join('\n'):'\ufeff'+[['日期','结束','类型','原始地点','统计区域','成员','总人数','活动','缺席','人员说明','备注'],...rows.map(values)].map(row=>row.map(quote).join(',')).join('\r\n')
- const blob=new Blob([content],{type:({html:'text/html',json:'application/json',txt:'text/plain',csv:'text/csv'})[type]+';charset=utf-8'})
- const el=document.createElement('a')
- el.href=URL.createObjectURL(blob);el.download='都聚齐了-'+today()+'.'+type;document.body.append(el);el.click();el.remove()
- setTimeout(()=>URL.revokeObjectURL(el.href),30000)
-}
-
-
 
 
 let camera=null,focusId='',pointers=new Map(),moved=false
@@ -1854,37 +1819,13 @@ document.addEventListener('wheel',e=>{
 
 const remotePhotos=typeof syncService!=='undefined'&&syncService
 const pictureCache=new Map()
-let photoDB,workingPhoto=false,viewer=null
-function photoDisk(){
- if(!photoDB)photoDB=new Promise((resolve,reject)=>{
-   const req=indexedDB.open('doujuqile-photos-v1',1)
-   req.onupgradeneeded=()=>req.result.createObjectStore('media')
-   req.onsuccess=()=>resolve(req.result)
-   req.onerror=()=>reject(Error('当前浏览器不能保存照片'))
- })
- return photoDB
-}
-async function diskOp(id,value){
- const db=await photoDisk()
- return new Promise((resolve,reject)=>{
-  const tx=db.transaction('media',value?'readwrite':'readonly')
-  const obj=tx.objectStore('media')
-  const op=value?obj.put(value,id):obj.get(id)
-  tx.oncomplete=()=>resolve(op.result)
-  tx.onabort=()=>reject(Error('本机保存失败，请检查浏览器存储空间'))
- })
-}
+let workingPhoto=false,viewer=null
 const jpeg=s=>typeof s==='string'&&s.length<=450000&&/^\/9j\/[A-Za-z0-9+/]+=*$/.test(s)
 async function loadPicture(id,thumb){
  const key=(thumb?'small':'full')+id
  if(!pictureCache.has(key)){
   const result=(async()=>{
-   let b64
-   if(remotePhotos)b64=await remotePhotos.photo(id,thumb)
-   else{
-    const item=embeddedPhotos[id]
-    b64=item?.[thumb?'thumb':'image']
-   }
+   const b64=await remotePhotos.photo(id,thumb)
    if(!jpeg(b64))throw Error('照片不可用')
    return 'data:image/jpeg;base64,'+b64
   })().catch(e=>{pictureCache.delete(key);throw e})
@@ -1918,8 +1859,7 @@ async function resizePhoto(file){
 function photoMarkup(r,full,print=false){
  const images=r.photos||[]
  return images.slice(0,full?images.length:3).map((id,i)=>{
-  const cached=typeof embeddedPhotos!=='undefined'&&embeddedPhotos[id]?.thumb
-  const src=print&&jpeg(cached)?` src="data:image/jpeg;base64,${cached}"`:''
+  const src=''
   const n=!full&&i===2&&images.length>3?`<span>+${images.length-3}</span>`:''
   const pic=`<img ${src} alt="" data-thumb="${id}">${n}`
   return print?`<span class="pic">${pic}</span>`:btn('lightbox',pic,'pic',r.id+'|'+i,'查看第 '+(i+1)+' 张照片')
@@ -1964,12 +1904,7 @@ function pickPhotos(id){
     const picture=await resizePhoto(file)
     const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',Uint8Array.from(atob(picture.image),c=>c.charCodeAt(0)))),x=>x.toString(16).padStart(2,'0')).join('')
     if(!current.photos?.includes(hash)){
-     if(remotePhotos){await remotePhotos.write(id,current,picture);render()}
-     else{
-      embeddedPhotos[hash]=picture
-      const updated={...current,photos:[...(current.photos||[]),hash]}
-      mutate(id,updated)
-     }
+     await remotePhotos.write(id,current,picture);render()
     }
     done++;detail(get(id))
    }
@@ -2023,16 +1958,6 @@ function photoActions(k,v){
   mutate(id,{...r,photos:r.photos.filter((_,j)=>i!==j)})
  }
 }
-async function photoBackup(includeHistory){
- const media={}
- const refs=uniq([...all,...(includeHistory?log:[]).flatMap(h=>[h.old,h.after]).filter(Boolean)].flatMap(r=>r.photos||[]))
- for(const id of refs){
-  const item=embeddedPhotos[id]||await diskOp(id)
-  if(!item||!jpeg(item.image)||!jpeg(item.thumb))throw Error('部分照片不可用，备份未完成')
-  media[id]=item
- }
- return media
-}
 setupPhotos()
 
 
@@ -2069,7 +1994,7 @@ function handle(b){
  if(k==='event')detail(get(v))
  if(k==='close')close()
  if(k==='menu'||k==='toMenu')menu()
- if(k==='rules')modal('统计口径与隐私',`<div class="note"><h4>场次和天数</h4><p>群史里的大事件和青苹果各算一场，早期群史纪事不计场次。跨城聚会在各地各计一次。同日不同场分别计数。聚会天数按自然日去重，连续多天含首尾两日。年度、月份、星期按开始日。自定义日期范围匹配与之有交集的整场记录。</p><h4>成员和地点</h4><p>按年龄顺序展示八人。出席次数只按明确姓名统计。“一家”等表述会补全已确认的伴侣。新旧记录均按出席名单去重计人数。没有出席名单的场次只计场次，不计人次。</p><p>地点只需输入一次。地图色块按国内城市、境外国家计，圆点按可识别的具体地点计。地名识别使用离线词典，同名地可能误判。地点不明确时只保留原文，不填色。</p><h4>活动和标签</h4><p>同一场的重复表情只计一次。只统计 emoji，包括国旗。文字放在备注里。活动组合仅代表同场出现。</p><h4>数据与照片</h4><p>本机体验仅保存在当前页面，群内共享需登录。附图仅存压缩版，原图请自行保留。图标 Lucide，边界由 DataV、Natural Earth / world-atlas 简化。地名取自 GeoNames（CC BY 4.0）、china-area-data。</p></div>`,'',true)
+ if(k==='rules')modal('统计口径与隐私',`<div class="note"><h4>场次和天数</h4><p>群史里的大事件和青苹果各算一场，早期群史纪事不计场次。跨城聚会在各地各计一次。同日不同场分别计数。聚会天数按自然日去重，连续多天含首尾两日。年度、月份、星期按开始日。自定义日期范围匹配与之有交集的整场记录。</p><h4>成员和地点</h4><p>按年龄顺序展示八人。出席次数只按明确姓名统计。“一家”等表述会补全已确认的伴侣。新旧记录均按出席名单去重计人数。没有出席名单的场次只计场次，不计人次。</p><p>地点只需输入一次。地图色块按国内城市、境外国家计，圆点按可识别的具体地点计。地名识别使用离线词典，同名地可能误判。地点不明确时只保留原文，不填色。</p><h4>活动和标签</h4><p>同一场的重复表情只计一次。只统计 emoji，包括国旗。文字放在备注里。活动组合仅代表同场出现。</p><h4>数据与照片</h4><p>附图仅存压缩版，原图请自行保留。图标 Lucide，边界由 DataV、Natural Earth / world-atlas 简化。地名取自 GeoNames（CC BY 4.0）、china-area-data。</p></div>`,'',true)
  if(k==='add')editForm()
  if(k==='edit')editForm(get(v))
  if(k==='parse'){
@@ -2090,9 +2015,8 @@ function handle(b){
  if(k==='versions')versions()
  if(k==='recover'){const h=log[+v];modal('回退这次修改？',`<p>${esc((h.old||h.after).start)}　${esc(titleOf(h.old||h.after))}</p><p>仅回退这一场的内容。当前版本会留在修改历史中。</p>`,secondary('versions','取消')+primary('confirmRecover','回退',v))}
  if(k==='confirmRecover'){const h=log[+v];mutate((h.old||h.after).id,h.old)}
- if(k==='json'&&local)exportFile('json').catch(e=>toast(e.message))
- if(k==='exit'){if(!local)signOut();else if(confirm('退出将清除当前页面的记录，确认已备份？'))location.reload()}
- if(k==='refresh'&&!local)refreshCloud()
+ if(k==='exit')signOut()
+ if(k==='refresh')refreshCloud()
  if(k==='wide'){focusId='';wideMap=v==='world';selectedPlace='';camera=null;drawMap()}
  if(k==='place')focusArea(v)
  if(k==='zoom')zoom(+v)
@@ -2138,16 +2062,8 @@ document.addEventListener('change',ev=>{
 render()
  }catch(e){
    starting=false;ticket='';gateButton.disabled=!endpoint
-   explanation.textContent=e.name==='Error'?e.message:'打开失败，请检查网络或文件格式。'
+   explanation.textContent=e.name==='Error'?e.message:'打开失败，请检查网络后重试。'
  }
 }
 el('#login').onsubmit=e=>{e.preventDefault();if(endpoint)start('cloud')}
-el('#trial').onclick=()=>start('local')
-el('#load').onclick=()=>{
- const file=document.createElement('input');file.type='file';file.accept='.json,application/json'
- file.onchange=async()=>{try{if(file.files[0])await start('local',JSON.parse(await file.files[0].text()))}catch{explanation.textContent='备份格式无效'}}
- file.click()
-}
-
-
 tryResume()
