@@ -160,7 +160,8 @@ async function start(mode,backup=null){
    }
    function replaceState(fresh){
       if(fresh.revision<snap.revision)return
-      Object.assign(snap,fresh);all=fresh.records;log=fresh.changes
+      const checked=readBundle({...fresh,format:'djql-1'})
+      Object.assign(snap,fresh);all=checked.data;log=checked.changes
    }
    let busy=false
    async function refreshCloud(){
@@ -1137,7 +1138,7 @@ function pin(p){
    }
    return null
  }
- return lookup(geo.centers,key)||lookup(geo.centers,key.replace(/(县|区|市)$/,''))||null
+ return lookup(geo.centers,key)||lookup(geo.centers,key.replace(/(县|区|市)$/,''))||(p.region.startsWith(key)&&p.region.endsWith('自治州')&&lookup(geo.centers,p.region))||null
 }
 function locationList(s){
  return uniq(s.split(/[，,、+／/；;\n]+/).map(t=>t.trim()).flatMap(t=>lookup(geo.abroad,t.toLowerCase())||index.has(t.toLowerCase())?[t]:t.split(/\s+/))).map(locate)
@@ -1172,19 +1173,68 @@ const plus=(d,n)=>iso(Date.parse(d)+86400000*n)
 const valid=d=>typeof d==='string'&&/^(19|20)\d\d-\d\d-\d\d$/.test(d)&&!isNaN(Date.parse(d))&&iso(d)===d
 function dates(a,b){return Array.from({length:delta(a,b)+1},(_,i)=>plus(a,i))}
 const newest=(a,b)=>b.start.localeCompare(a.start)||b.id.localeCompare(a.id)
-const segmenter=Intl.Segmenter?new Intl.Segmenter('zh',{granularity:'grapheme'}):{segment:s=>Array.from(s,segment=>({segment}))}
-function emojis(s){
- const out=[]
- for(const {segment} of segmenter.segment(s))if(/[\p{Extended_Pictographic}\p{Regional_Indicator}]/u.test(segment)) out.push(segment.replace(/\ufe0f/g,''))
- return uniq(out)
+
+// Match whole sequences, including flags, keycaps, skin tones and ZWJ sequences.
+// Keep the existing selector-insensitive keys so historical filters keep working.
+const emojiPattern=/(?:\p{Regional_Indicator}{2}|[0-9#*]\uFE0F?\u20E3|\p{Extended_Pictographic}[\uFE0E\uFE0F]?\p{Emoji_Modifier}?(?:[\u{E0020}-\u{E007E}]+\u{E007F})?(?:\u200D\p{Extended_Pictographic}[\uFE0E\uFE0F]?\p{Emoji_Modifier}?)*)/gu
+function emojiKey(s){return s.replace(/[\uFE0E\uFE0F]/g,'')}
+function emojis(text){return uniq((String(text).match(emojiPattern)||[]).map(emojiKey))}
+function withoutEmoji(text){return text.replace(emojiPattern,'').replace(/[\uFE0E\uFE0F\u200D]/g,'').trim()}
+function activityValues(tags,note=''){
+ return uniq([...tags.flatMap(t=>emojis(t)),...emojis(note)])
 }
-function tagsFrom(s){
- s=s.replaceAll('\ufe0f','')
- const e=emojis(s)
- for(const x of e)s=s.replaceAll(x,' ')
- return uniq([...e,...split(s.replace(/[\ufe0f#]/g,''))])
+function appleEvent(tags,note){
+ return tags.includes('🍏')||note.includes('青苹果')
 }
-function parseLine(line,known=[],me=''){
+function keepHeadcount(note,source){
+ const mentions=uniq(source.match(/\d+\s*人\s*聚齐/gu)||[])
+ for(const phrase of mentions){
+  if(!note.replace(/\s/g,'').includes(phrase.replace(/\s/g,'')))note=[note,phrase].filter(Boolean).join(' · ')
+ }
+ return note
+}
+function normalizeEntry(input){
+ const r={...input}
+ if(r.extra==='部分名单待补'||r.extra?.endsWith('推算'))r.extra=''
+ if(r.count&&r.count!==r.people?.length&&!/\d+\s*人\s*聚齐|\d+\s*\/\s*\d+/.test(r.note)){
+  r.note=keepHeadcount(r.note,r.count+'人聚齐')
+ }
+ if(r.people?.length)r.count=null
+ if(!Array.isArray(r.tags)||r.tags.some(t=>typeof t!=='string'))throw Error('请检查活动')
+ // Keep text from older tags only as a note, never in the activity column.
+ const words=uniq(r.tags.map(withoutEmoji)).filter(w=>!r.note.includes(w))
+ if(words.length)r.note=[r.note,...words].filter(Boolean).join(' · ')
+ r.tags=activityValues(r.tags,r.note)
+ if(r.kind!=='history'&&appleEvent(r.tags,r.note))r.kind='apple'
+ return r
+}
+function webLine(line,known=[],me=''){
+ const r=parseBaseLine(line,known,me)
+ // Only the existing group origins keep the standalone history type.
+ const tags=emojis(line)
+ const isApple=appleEvent(tags,line)
+ if(r.kind==='apple'){
+  const rawStart=line.replace(/^\s*\d{4}[./-]\d{1,2}[./-]\d{1,2}(?:\s*[-~～—至]\s*[\d./-]+)?/,'')
+  const peoplePart=line.replace(/青苹果\s*(?:\d+(?:\.\d+)?)?/g,' ').split(/[（(]/)[0]
+  const named=parseBaseLine(peoplePart,known,me)
+  r.people=named.people
+  r.locations=named.locations
+  r.cities=named.cities
+  r.note=rawStart.slice(rawStart.indexOf('青苹果')).trim()
+ }
+ r.note=keepHeadcount(r.note,line)
+ return {...r,count:null,extra:r.extra==='部分名单待补'?'':r.extra,tags,kind:isApple?'apple':'meet'}
+}
+function editionText(r,events){
+ const explicit=r.note.match(/青苹果\s*(\d+(?:\.\d+)?)/)?.[1]
+ if(explicit)return explicit
+ const ordered=events.filter(e=>e.kind==='apple').sort((a,b)=>a.start.localeCompare(b.start)||a.id.localeCompare(b.id))
+ const pos=ordered.findIndex(e=>e.id===r.id)
+ return pos<0?'':String(pos+1)+'.0'
+}
+
+
+function parseBaseLine(line,known=[],me=''){
  line=renamePeople(line)
  let s=line.trim(), start=today(),end=start
  const match=s.match(/^(\d{4})[./-](\d{1,2})[./-](\d{1,2})(?:\s*[-~～—至]\s*(?:(\d{4})[./-])?(?:(\d{1,2})[./-])?(\d{1,2}))?/)
@@ -1196,14 +1246,14 @@ function parseLine(line,known=[],me=''){
  } else if(s.startsWith('昨天')){start=end=plus(start,-1);s=s.slice(2)}
  const obj={start,end,kind:'meet',people:[],cities:[],locations:[],tags:[],note:'',count:null,missing:[],extra:'',raw:line.trim()}
  if(/^(群史[：:\s]|.*四字首次|.*群聊没有名字|.*给群聊命名)/.test(s))return {...obj,kind:'history',note:s}
- const missing=split(s.match(/缺(?:席)?\s*([a-z ]+)/i)?.[1]||'').sort(order)
+ const missing=[]
  const count=Number(s.match(/(\d+)人聚齐/)?.[1]||s.match(/(\d+)\/\d+聚齐/)?.[1])||(s.includes('两家四人')?4:null)
  const head=s.replace(/[（(][^）)]*[）)]/g,' ')
  const prefix=head.split(/聚齐|青苹果|[（(]/)[0].replace(/缺(?:席)?\s*[a-z ]+/gi,'')
  const {locations,rest}=extractLocations(prefix,known)
  const cities=uniq(locations.map(regionOf))
  if(s.includes('青苹果')){
-   return {...obj,kind:'apple',locations,cities,tags:emojis(head),missing,note:s.replace(/^🍏/,''),count,extra:missing.length?'仅据缺席名单推算':''}
+   return {...obj,kind:'apple',locations,cities,tags:emojis(head),missing,note:s.replace(/^🍏/,''),count,extra:''}
  }
  let familyText=prefix
  for(const p of locations)familyText=familyText.replace(p.name,' ')
@@ -1220,7 +1270,7 @@ function parseLine(line,known=[],me=''){
  if(count>people.length&&!extra) obj.extra='部分名单待补'
  return {...obj,kind:isStory?'story':'meet',people,locations,cities,missing,tags,extra:extra||obj.extra,note,count}
 }
-function sanitize(input){
+function sanitize(input){input=normalizeEntry(input)
  const {start,end,kind,count}=input
  if(!valid(start)||!valid(end)||delta(start,end)<0||delta(start,end)>366)throw Error('请检查起止日期，单条记录最长 367 天')
  if(!['meet','apple','story','history'].includes(kind))throw Error('类型无效')
@@ -1253,11 +1303,11 @@ function sanitize(input){
    o.extra=family.incomplete?'家属待确认':''
   }
  }
- if(kind==='meet'&&!o.people.length&&!o.count)throw Error('请至少添加一位参与人或填写人数')
+ if(kind==='meet'&&!o.people.length&&!o.count)throw Error('请先选择或输入人物')
  if(kind==='history'&&!o.note)throw Error('请填写群史内容')
  return o
 }
-const sizeOf=r=>r.count??(r.extra||!r.people.length?null:r.people.length)
+const sizeOf=r=>r.people.length||null
 function pairData(rows,a,b) {
  const rr=rows.filter(r=>r.people.includes(a)&&r.people.includes(b)).sort((a,b)=>a.start.localeCompare(b.start))
  let gap=null,last=''
@@ -1293,7 +1343,7 @@ const empty=(msg='没有符合条件的记录')=>`<div class="blank">${icon('sea
 const groupBy=(a,fn)=>{const map=new Map();for(const r of a){const k=fn(r);if(!map.has(k))map.set(k,[]);map.get(k).push(r)}return [...map]}
 const rank=(rows,fn)=>{const m=new Map();for(const r of rows)for(const k of uniq(fn(r)))m.set(k,(m.get(k)||0)+1);return [...m].sort((a,b)=>b[1]-a[1]||order(a[0],b[0]))}
 function dayCount(a){return uniq(a.flatMap(r=>dates(r.start,r.end))).length}
-function totalText(r){const n=sizeOf(r);return n?n+' 人':r.people.length?r.people.length+' 人以上':'人数待补'}
+function totalText(r){return r.people.length?r.people.length+' 人':'未列出席名单'}
 const kinds={meet:'日常聚齐',apple:'青苹果',story:'重要聚会',history:'群史纪事'}
 const timeString=(r,long=false)=>{
  const d=r.start.slice(0,7)===r.end.slice(0,7)?8:r.start.slice(0,4)===r.end.slice(0,4)?5:0
@@ -1305,37 +1355,58 @@ function summary(rows){
  const num=(n,label,desc)=>`<div><span>${label}</span><strong>${n}</strong><small>${desc}</small></div>`
  return `<section class="summary"><svg class="lines" aria-hidden="true" viewBox="0 0 370 140">${Array.from({length:26},(_,i)=>`<path d="M${260+i*6} -30Q${160+i*6} ${28+i*2} ${300+i*7} ${61+i*1.6}T${180+i*6} 175" />`).join('')}</svg>${num(rows.length,'聚齐场次','场')}${num(dayCount(rows),'聚齐天数','天')}${num(places,'点亮区域','处')}</section>`
 }
+
+function placeTitle(r){
+ return uniq(r.locations.map(p=>lookup(geo.world,p.region)?p.region:pointName(p))).join(' · ')
+}
 function titleOf(r){
- if(r.kind==='apple')return '青苹果 '+(r.note.match(/青苹果\s*(\d+\.\d+)/)?.[1]||'')
- if(r.kind==='story')return r.note.split(/[，,（(]/)[0].slice(0,25)
- return uniq(r.locations.map(p=>lookup(geo.world,p.region)?p.region:pointName(p))).join(' · ')||'地点待补'
+ if(r.kind==='apple')return ('青苹果 '+editionText(r,all)).trim()
+ if(r.kind==='story')return r.note.split(/[，,（(]/)[0].slice(0,25)||placeTitle(r)||'大事件'
+ return placeTitle(r)||'地点待补'
 }
 function persons(r){
- const a=r.people.join('  ')
- if(r.kind==='apple'&&r.missing.length&&!a)return (r.count?r.count+' 人 · ':'')+'缺 '+r.missing.join('  ')
- return a||totalText(r)
+ if(r.people.length)return r.people.join('  ')
+ return ''
 }
-function timeline(rows,print=false){
+function timeline(rows){
  if(!rows.length)return empty()
  return groupBy(rows,r=>r.start.slice(0,7)).map(([m,rs])=>`<section class="month"><h3>${m.slice(0,4)} 年 ${+m.slice(5)} 月 <span>${rs.length} 场</span></h3><div class="panel">${rs.map(r=>{
- const note=r.kind==='apple'?r.note.replace(/^青苹果\s*\d+\.\d+/,''):r.kind==='story'?r.note:[r.extra,r.note].filter(Boolean).join(' · ')
- const flags=r.tags.filter(t=>/^\p{Regional_Indicator}{2}$/u.test(t)), tags=r.tags.filter(t=>!flags.includes(t))
- const seen=tags.slice(0,5)
- const t=seen.map(x=>`<span>${esc(x)}</span>`).join('')+(tags.length>seen.length?`<small>+${tags.length-seen.length}</small>`:'')
- return `<${print?'div':'button'} class="row${r.photos?.length?' hasphotos':''}" data-a="event" data-v="${esc(r.id)}"><span class="date"><b>${r.start.slice(0,7)===r.end.slice(0,7)?timeString(r):r.start.slice(8)}</b><small>${r.start.slice(0,7)===r.end.slice(0,7)?dayLabel(r):'至 '+r.end.slice(5).replace('-','.')}</small></span><span class="info"><strong>${esc(titleOf(r))} ${esc(flags.join(''))}</strong><span class="people">${esc(persons(r))}</span></span><span class="emojis">${t}</span><span class="remark">${esc(note)}</span>${print?'':icon('chevron-right',16)}</${print?'div':'button'}>${r.photos?.length?photoStrip(r,print):''}`
+ const isApple=r.kind==='apple',title=placeTitle(r)||(isApple?titleOf(r):'地点待补')
+ const note=isApple&&!placeTitle(r)?r.note.replace(/^青苹果\s*\d+(\.\d+)?/,''):r.kind==='meet'?[r.extra,r.note].filter(Boolean).join(' · '):r.note
+ const visible=r.tags.slice(0,5)
+ const t=visible.map(x=>`<span>${esc(x)}</span>`).join('')+(r.tags.length>visible.length?`<small>+${r.tags.length-visible.length}</small>`:'')
+ const crossMonth=r.start.slice(0,7)!==r.end.slice(0,7)
+ return `<button class="row${r.photos?.length?' hasphotos':''}" data-a="event" data-v="${esc(r.id)}"><span class="date"><b>${crossMonth?r.start.slice(8):timeString(r)}</b><small>${crossMonth?'至 '+r.end.slice(5).replace('-','.'):dayLabel(r)}</small></span><span class="info"><strong>${esc(title)}</strong><span class="people">${esc(persons(r))}</span></span><span class="emojis">${t}</span><span class="remark">${esc(note)}</span>${icon('chevron-right',16)}</button>${r.photos?.length?photoStrip(r,false):''}`
  }).join('')}</div></section>`).join('')
 }
 function apples(rows){
- const arr=rows.filter(r=>r.kind==='apple').sort((a,b)=>a.start.localeCompare(b.start))
- return `<div class="panel block"><h2>青苹果历届出席</h2><div class="matrix apple" style="--first:40px"><b>届次</b>${core.map(p=>`<b>${p}</b>`).join('')}${arr.map(r=>`<b>${esc(titleOf(r).split(' ')[1]||r.start.slice(2,4))}</b>`+core.map(p=>{
- let known=r.people.includes(p),absent=r.missing.includes(p),guess=r.extra.includes('推算')
- return btn('event',absent?'–':known?'●':guess?'○':'?','cell '+(absent?'miss':'hit'),r.id,titleOf(r)+' '+p)
- }).join('')).join('')}</div><p class="muted">● 已确认　○ 按缺席名单推算　– 缺席　? 未知</p></div>`
+ const events=rows.filter(r=>r.kind==='apple').sort((a,b)=>a.start.localeCompare(b.start)||a.id.localeCompare(b.id))
+ const header=core.map(p=>`<b>${esc(p)}</b>`).join('')
+ const cells=events.map(r=>{
+  const edition=editionText(r,events)
+  const cell=p=>btn('event',r.people.includes(p)?'●':'','cell '+(r.people.includes(p)?'hit':'miss'),r.id,titleOf(r)+' '+p)
+  return `<b>${esc(edition)}</b>`+core.map(cell).join('')
+ }).join('')
+ return `<div class="panel block"><h2>青苹果历届出席</h2><div class="matrix apple" style="--first:40px;grid-template-columns:40px repeat(${core.length},minmax(0,1fr))"><b>届次</b>${header}${cells}</div></div>`
 }
-function historyPage(all){
- const rows=all.filter(r=>r.kind!=='meet').sort((a,b)=>a.start.localeCompare(b.start))
- return `<div class="two history"><section><h3>大事记 <span>${rows.length} 条</span></h3><div class="panel stories">${rows.map(r=>btn('event',`<small>${r.start.replaceAll('-','.')}</small><strong>${esc(r.note||titleOf(r))}</strong>`,'story '+(r.kind==='apple'?'green':''),r.id)).join('')}</div></section><aside>${apples(all)}<p class="footnote">青苹果和婚礼也计入聚会。建群、命名等独立纪事不计场次。推算的成员不计入个人和双人统计。</p></aside></div>`
+function historyPage(records){
+ const rows=records.filter(r=>r.kind!=='meet').sort((a,b)=>a.start.localeCompare(b.start)||a.id.localeCompare(b.id))
+ const entries=rows.map(r=>{
+   const where=placeTitle(r)
+   const heading=[r.start.replaceAll('-','.'),where].filter(Boolean).join(' · ')
+   const text=r.kind==='apple'&&!r.note.includes('青苹果')?[titleOf(r),r.note].filter(Boolean).join(' · '):r.note||titleOf(r)
+   return `<article class="history-event">
+    ${btn('event',`<small>${esc(heading)}</small><strong>${esc(text)}</strong>`,'story '+(r.kind==='apple'?'green':''),r.id)}
+    ${btn('attach',icon('plus',14)+'贴照片','textbtn story-photo',r.id,'贴照片 · '+r.start)}
+    ${r.photos?.length?photoStrip(r,false):''}
+   </article>`
+ }).join('')
+ const matrix=core.length&&rows.some(r=>r.kind==='apple')?apples(records):''
+ return `<div class="two history"><section><h3>大事记 <span>${rows.length} 条</span></h3><div class="panel stories">${entries||'<div class="blank">还没有大事件</div>'}</div></section>
+ <aside>${matrix}</aside></div>`
 }
+
+
 function bars(list,type,format=x=>x,scope={}){
  const max=Math.max(1,...list.map(l=>l[1]))
  return `<div class="bars">${list.map(([s,n])=>btn('drill',`<span>${esc(format(s))}</span><i><em style="width:${n/max*100}%"></em></i><b>${n}</b>`,'bar',JSON.stringify({...scope,[type]:s}))).join('')}</div>`
@@ -1346,25 +1417,15 @@ function matrix(rows,mode='n'){
  const pairs=core.flatMap(a=>core.map(b=>a===b?null:pairData(rows,a,b)))
  const max=Math.max(1,...pairs.map(p=>p?.n||0))
  return panel('双人记录',`<div class="switch">${Object.entries(names).map(([k,v])=>btn('metric',v,k===mode?'active':'',k)).join('')}</div><div class="matrix"><b></b>${core.map(p=>`<b>${p}</b>`).join('')}${core.map((p,i)=>`<b>${p}</b>`+core.map((q,j)=>{
- const x=pairs[i*8+j]
+ const x=pairs[i*core.length+j]
  if(!x)return '<i>·</i>'
  const v=mode==='last'?x.last?x.last.slice(2,4)+'年<br>'+x.last.slice(5).replace('-','/'):null:x[mode]
  return btn('drill',v??'–','cell '+(mode==='last'?'tiny':''),JSON.stringify({pair:[p,q]}),p+' + '+q+' '+(x[mode]??'–')).replace('class="cell',`style="--tone:${(0.07+x.n/max*0.65).toFixed(2)};color:${x.n/max>.66?'white':'#12553f'}" class="cell`)
- }).join('')).join('')}</div><p class="muted">${mode==='n'?'同场包含多人聚会，深色代表更多次。':mode==='last'?'按最近一次共同聚会的结束日期显示。':'单位为天，从上次结束算到下次开始。少于两场显示 –。'}只统计明确出席的成员。</p>`)
+ }).join('')).join('')}</div><p class="muted">${mode==='n'?'同场包含多人聚会，深色代表更多次。':mode==='last'?'按最近一次共同聚会的结束日期显示。':'单位为天，从上次结束算到下次开始。少于两场显示 –。'}</p>`)
 }
 function currentStats(rows){
  return [rank(rows,r=>r.people),rank(rows,r=>r.cities),rank(rows,r=>r.tags)]
 }
-function staticView(all){
- const rr=all.filter(r=>r.kind!=='history').sort(newest),[members,cities,tags]=currentStats(rr)
- const active=new Set(cities.map(([s])=>s))
- const maps=[false,true].map(global=>{
-  const base=global?{x:0,y:-14,w:365,h:202}:{x:104.5,y:-29,w:67,h:54}
-  return panel(global?'世界 · 国家':'中国 · 城市','<svg style="width:100%;background:#eef5f6;border-radius:10px" viewBox="'+vb(base)+'">'+(global?paths(geo.world,active,'world'):'')+paths(geo.cn,active,'cn')+'</svg>')
- }).join('')
- return `<header><div class="wrap"><div class="brand">${logo}都聚齐了</div></div></header><main class="wrap"><div class="preview">文件预览 · 仅供阅读。用支持 JavaScript 的浏览器打开，可筛选和编辑。</div>${summary(rr)}<nav class="jump"><a href="#feed">聚齐记录</a><a href="#stats">数据统计</a><a href="#map">地图</a><a href="#story">群史</a></nav><div id="feed">${timeline(rr,true)}</div><h1 id="stats">数据统计</h1><div class="two"><div>${panel('年度场次',bars(rank(rr,r=>[r.start.slice(0,4)]).sort(),'year'))}${panel('成员出席',bars(members,'people'))}</div><div>${matrix(rr)}${panel('地点',bars(cities,'cities'))}${panel('热门活动',bars(tags.slice(0,12),'tags'))}</div></div><h1 id="map">地图</h1><div class="two">${maps}</div><h1 id="story">群史</h1>${historyPage(all)}</main>`
-}
-
 
 
 const p2=(k,v)=>btn('drill',esc(v),'chip',JSON.stringify(k))
@@ -1385,7 +1446,7 @@ function calendar(rows){
  const n=c.get(d)?.length||0
  const m=+d.slice(5,7)
  return `<span class="${n?'busy':''}" style="background:${n>1?'#03503e':n?'#29a67b':m%2?'#e8eeea':'#f1f4f2'}"${n?` data-a="drill" data-v="${esc(JSON.stringify({point:d}))}" role="button" tabindex="0" aria-label="${d} ${n} 场"`:''} title="${d} · ${n} 场"></span>`
- }).join('')}</div><div class="months">${monthNums.map(s=>`<small>${+s}</small>`).join('')}</div></div><p class="muted">以开始日计场次　<i class="sw"></i> 1 场　<i class="sw dark"></i> 2 场及以上</p>`
+ }).join('')}</div><div class="months">${monthNums.map(s=>`<small>${+s}</small>`).join('')}</div></div><p class="muted"><i class="sw"></i> 1 场　<i class="sw dark"></i> 2 场及以上</p>`
  return panel('日历热力图',html,`<select id="calyear" aria-label="热力图年份">${years.map(k=>`<option ${k===y?'selected':''}>${k}</option>`).join('')}</select>`)
 }
 function statPage(rows){
@@ -1407,17 +1468,17 @@ function statPage(rows){
    const u=rows.filter(r=>sizeOf(r)==null).length
    const sizes=rank(rows,r=>[sizeOf(r)===null?'?':sizeOf(r)>=8?'8+':String(sizeOf(r))]).sort((a,b)=>a[0].localeCompare(b[0],'en',{numeric:true}))
    const byWeek=counts(rows,r=>String(new Date(r.start).getUTCDay()),['1','2','3','4','5','6','0'])
-   return grid(panel(years.length>1?'年度聚会':'月度聚会',histogram(rows),'<small>单位 · 场</small>')+calendar(rows)+panel('聚会人数',bars(sizes,'size',x=>x==='?'?'未确定':x+' 人')+`<p class="muted">已知 ${n} 人次，另有 ${u} 场总人数待补。</p>`),panel('星期分布',bars(byWeek,'weekday',x=>'周'+week[x]))+panel('月份分布',bars(counts(rows,r=>r.start.slice(5,7),monthNums),'month',x=>+x+' 月'))+`<p class="footnote">周期分布按聚会开始日期。总天数跨场去重，多日聚会只计一场。</p>`)
+   return grid(panel(years.length>1?'年度聚会':'月度聚会',histogram(rows),'<small>单位 · 场</small>')+calendar(rows)+panel('聚会人数',bars(sizes,'size',x=>x==='?'?'未列名单':x+' 人')+`<p class="muted">共 ${n} 人次</p>`),panel('星期分布',bars(byWeek,'weekday',x=>'周'+week[x]))+panel('月份分布',bars(counts(rows,r=>r.start.slice(5,7),monthNums),'month',x=>+x+' 月')))
  }
  if(stat==='成员')return grid(matrix(rows,metric)+panel('历年出席',breakdown(peopleByAge,(r,k)=>r.people.includes(k),'people')),panel('出席场次',bars(people,'people'))+panel('到过的地点',bars(people.map(([p])=>[p,uniq(rows.filter(r=>r.people.includes(p)).flatMap(r=>r.cities)).length]).sort((a,b)=>b[1]-a[1]||order(a[0],b[0])),'people')))
  if(stat==='地点'){
   let k=cities.some(([x])=>x===statCity)?statCity:cities[0]?.[0]
-  return grid(panel('各地场次',bars(cities,'cities')+`<p class="muted">${rows.filter(r=>!r.cities.length).length} 场未填地点。跨城聚会在各地分别计一次。</p>`)+panel('历年场次',breakdown(cities,(r,k)=>r.cities.includes(k),'cities')),k?panel('当地成员',bars(rank(rows.filter(r=>r.cities.includes(k)),r=>r.people),'people',x=>x,{cities:k}),`<select aria-label="选择地点" id="statcity">${cities.map(([c])=>`<option ${k===c?'selected':''}>${esc(c)}</option>`).join('')}</select>`):'')
+  return grid(panel('各地场次',bars(cities,'cities')+`<p class="muted">${rows.filter(r=>!r.cities.length).length} 场未填地点</p>`)+panel('历年场次',breakdown(cities,(r,k)=>r.cities.includes(k),'cities')),k?panel('当地成员',bars(rank(rows.filter(r=>r.cities.includes(k)),r=>r.people),'people',x=>x,{cities:k}),`<select aria-label="选择地点" id="statcity">${cities.map(([c])=>`<option ${k===c?'selected':''}>${esc(c)}</option>`).join('')}</select>`):'')
  }
  const pairs=rank(rows,r=>{const t=[...r.tags].sort();return t.flatMap((a,i)=>t.slice(i+1).map(b=>JSON.stringify([a,b])))})
  const first=tags[0]?.[1]||1
  const cloud=`<div class="cloud">${tags.slice(0,24).map(([s,n])=>`<button data-a="drill" data-v="${esc(JSON.stringify({tags:s}))}" style="font-size:${12+Math.sqrt(n/first)*12}px">${esc(s)} <small>${n}</small></button>`).join('')}</div>`
- return grid(panel('活动分布',cloud+`<p class="muted">同一个标签每场只计一次，点标签查看记录。</p>`)+panel('常见组合',pairs.slice(0,12).map(([p,n])=>btn('drill',`<span>${esc(JSON.parse(p).join(' + '))}</span><b>${n} 场</b>`,'line',JSON.stringify({tags:JSON.parse(p)}))).join('')||'<small>暂无组合</small>'),panel('标签场次',bars(tags,'tags')))
+ return grid(panel('活动分布',cloud+``)+panel('常见组合',pairs.slice(0,12).map(([p,n])=>btn('drill',`<span>${esc(JSON.parse(p).join(' + '))}</span><b>${n} 场</b>`,'line',JSON.stringify({tags:JSON.parse(p)}))).join('')||'<small>暂无组合</small>'),panel('标签场次',bars(tags,'tags')))
 }
 
 
@@ -1480,7 +1541,7 @@ function content(rr){return page==='stats'?statPage(rr):page==='map'?mapPage(rr)
 function filters(){
  const labelsF={year:f.year?f.year+' 年':'全部年份',people:f.people.length?f.people.join(' + ')+(f.exact?' 仅':''):'成员',cities:f.cities.join(' / ')||'地点',tags:f.tags.join(' + ')||'活动'}
  const is=Object.keys(f).some(k=>Array.isArray(f[k])?f[k].length:f[k])
- const rest=[f.from&&'从 '+f.from,f.to&&'至 '+f.to,f.size&&(f.size==='?'?'人数未定':f.size+' 人'),f.kind&&kinds[f.kind],f.weekday&&'周'+week[+f.weekday],f.month&&+f.month+' 月',f.point,f.pin].filter(Boolean)
+ const rest=[f.from&&'从 '+f.from,f.to&&'至 '+f.to,f.size&&(f.size==='?'?'未列名单':f.size+' 人'),f.kind&&kinds[f.kind],f.weekday&&'周'+week[+f.weekday],f.month&&+f.month+' 月',f.point,f.pin].filter(Boolean)
  return `<div class="filters">${Object.entries(labelsF).map(([k,v])=>btn('filter',`<span>${esc(v)}</span>`+icon('chevron-down',13),'select '+(f[k].length?'on':''),k)).join('')}${btn('filter',icon('sliders-horizontal',18),'select more '+(rest.length?'on':''),'more','更多筛选')}</div>${is?`<div class="filtered"><span>${rest.length?esc(rest.join(' · ')):f.exact?'仅所选成员':'已筛选'}</span>${btn('clear','清空筛选 '+icon('x',14),'textbtn')}</div>`:''}`
 }
 function modal(name,html,foot='',sub=false){
@@ -1502,7 +1563,7 @@ function filterDialog(k){
  if(k==='people')body=`<div class="switch" id="exact">${btn('exact','包含所选',!f.exact?'active':'','no')}${btn('exact','仅所选成员',f.exact?'active':'','yes')}</div><h4>原群成员</h4>`+choices(core,f.people,'choose')+'<h4>其他参与人</h4>'+choices(roster().slice(core.length),f.people,'choose')+'<p class="muted">多选时查找共同出席的聚会。已确认的家属按“一家”等表述计入出席。</p>'
  if(k==='cities')body=choices(citiesList(),f.cities,'choose')+'<p class="muted">勾选多个地点时，符合任意一个即显示。境外按国家归类。</p>'
  if(k==='tags')body='<p class="muted">多选时查找同时包含所选活动的聚会。</p>'+choices(rank(meetings(),r=>r.tags).map(([k])=>k),f.tags,'choose')
- if(k==='more')body=`<div class="half">${field('from','开始日期',f.from,'date')}${field('to','结束日期',f.to,'date')}</div><h4>参与人数</h4>`+choices(['','2','3','4','5','6','7','8+','?'],[f.size],'size',v=>v==='?'?'待补':v?v+' 人':'全部')+'<h4>类型</h4>'+choices(['','meet','apple','story'],[f.kind],'kind',v=>kinds[v]||'全部')
+ if(k==='more')body=`<div class="half">${field('from','开始日期',f.from,'date')}${field('to','结束日期',f.to,'date')}</div><h4>参与人数</h4>`+choices(['','1','2','3','4','5','6','7','8+','?'],[f.size],'size',v=>v==='?'?'未列名单':v?v+' 人':'全部')+'<h4>类型</h4>'+choices(['','meet','apple','story'],[f.kind],'kind',v=>kinds[v]||'全部')
  modal(({year:'年份',cities:'地点',people:'成员',tags:'活动标签',more:'更多筛选'})[k],body,secondary('resetfilter','重置')+primary('apply','确定'))
 }
 function applyFilter(reset){
@@ -1514,62 +1575,106 @@ function applyFilter(reset){
  }else if(reset){draft[k]=initial()[k];if(k==='people')draft.exact=false}
  f=draft;resetFrame();close();render();goTop()
 }
+
 function detail(r){
  if(!r)return
  const line=(k,v)=>v?`<div class="data"><small>${k}</small><div>${v}</div></div>`:''
  const show=(k,v,t)=>btn('detailfilter',esc(t||v),'chip',JSON.stringify({[k]:v}))
- modal(r.kind==='history'?'群史纪事':titleOf(r),
+ const origin=r.kind==='history'
+ modal(origin?'群史纪事':titleOf(r),
  `<p class="datebig">${timeString(r,true)}　${dayLabel(r)}</p>`+
  line('地点',r.locations.map(p=>show('pin',pointName(p),pointName(p)+(p.region!==pointName(p)?' · '+p.region:''))).join(''))+
  line('地图',r.cities.filter(mapped).map(k=>btn('locate',icon('map-pin',15)+'在地图上看'+(r.cities.length>1?' · '+esc(k):''),'textbtn locate',JSON.stringify([r.id,k]))).join(''))+
- line('参加',r.people.map(p=>show('people',p)).join(''))+
- line('缺席',esc(r.missing.join('、')))+
- (r.kind==='history'?'':line('人数',esc([totalText(r),r.extra].filter(Boolean).join(' · '))))+
- line('活动',r.tags.map(t=>show('tags',t,t)).join(''))+
+ line('人物',r.people.map(p=>show('people',p)).join(''))+
+ (origin||!r.people.length?'':line('人数',esc(totalText(r))))+
+ line('活动',r.tags.map(t=>show('tags',t)).join(''))+
  line('备注',esc(r.note))+album(r)+
  (r.raw?`<details><summary>查看录入原文</summary><p>${esc(r.raw)}</p></details>`:''),
- btn('remove',icon('trash-2')+'删除','danger',r.id)+primary('edit',icon('pencil',16)+'编辑记录',r.id))
+ origin?'':btn('remove',icon('trash-2')+'删除','danger',r.id)+primary('edit',icon('pencil',16)+'编辑记录',r.id))
 }
-const newId=()=>Date.now().toString(36)+'_'+Math.random().toString(36).slice(2)
+const newId=()=>crypto.randomUUID()
 function editForm(r=null){
+ if(r?.kind==='history')return detail(r)
  editing=r?clone(r):{id:'',start:today(),end:today(),kind:'meet',people:[],locations:[],cities:[],tags:[],note:'',raw:'',missing:[],extra:'',count:null}
  drawForm()
 }
-
+const quickActivities=()=>uniq([...tagsList(),'🏀','🍺','🖥','🀄','🎤','🎮','🍏','🎱','🎓','🎂']).slice(0,10)
 function drawForm(){
  const r=editing
  const other=r.people.filter(p=>!core.includes(p)).join(' ')
- const moreTags=r.tags.filter(x=>!tagsList().slice(0,10).includes(x)).join(' ')
- const showMore=r.extra||r.missing.length||r.count||r.kind!=='meet'
+ const alwaysShowOthers=other||!core.length
+ const initialActivities=activityValues(r.tags,r.note)
  modal(r.id?'编辑记录':'记一场',
  `<div class="entry">
  ${!r.id?`<div class="parser"><input id="pasted" aria-label="粘贴一行" placeholder="也可以粘贴原文识别">${btn('parse',icon('clipboard-paste',16)+'识别','textbtn')}</div>`:''}
  <div class="half">${field('start','日期',r.start,'date')}${field('end','结束日期',r.end,'date')}</div>
- <h4>谁来了 ${btn('others',other?'编辑其他成员':'＋ 其他人','textbtn')}</h4>${choices(core,r.people,'person')}
- <div id="otherPeople" ${other?'':'hidden'}>${field('others','其他参与人',other,'text','缩写用空格隔开')}${choices(roster().slice(core.length),r.people,'guest')}</div>
+ <h4>人物 ${core.length?btn('others',other?'编辑其他成员':'＋ 其他人','textbtn'):''}</h4>${core.length?choices(core,r.people,'person'):''}
+ <div id="otherPeople" ${alwaysShowOthers?'':'hidden'}>${field('others',core.length?'其他参与人':'参与人',other,'text','缩写用空格隔开')}${choices(roster().slice(core.length),r.people,'guest')}</div>
  ${field('otherCity','地点',r.locations.map(p=>p.name).join('、'),'text','城市或国家，多地用顿号隔开')}
  <div id="placeHint" class="muted"></div>
  ${choices(citiesList().filter(mapped).slice(0,5),[],'placePick')}
- <h4>活动 ${btn('customtags',moreTags?'编辑其他标签':'＋ 自定义','textbtn')}</h4>${choices(tagsList().slice(0,10),r.tags,'tagPick')}
- <div id="otherTags" ${moreTags?'':'hidden'}>${field('otherTag','自定义标签',moreTags,'text','文字或 emoji，用空格隔开')}</div>
+ <label class="field">活动<input type="text" id="activity" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="输入 emoji，或点下方快捷添加" value="${esc(initialActivities.join(''))}"></label>
+ <div class="activity-quick">${choices(quickActivities(),initialActivities,'tagPick')}</div>
  <label class="field">备注<textarea id="note" rows="1" maxlength="1600" placeholder="选填">${esc(r.note)}</textarea></label>
- <details ${showMore?'open':''}><summary>更多选项 · 类型、人数与缺席</summary><div class="half"><label class="field">记录类型<select id="kind">${Object.entries(kinds).map(([k,v])=>`<option value="${k}" ${r.kind===k?'selected':''}>${v}</option>`).join('')}</select></label>${field('count','总人数（可选）',r.count??'','number','默认按已选成员')}</div>
- ${field('missing','缺席成员',r.missing.join(' '))}${field('extra','人员说明',r.extra)}</details></div>`,secondary('close','取消')+primary('commit','保存记录'))
+ <label class="major-control"><span><b>大事件</b><small id="majorHint">同步到群史</small></span><input type="checkbox" role="switch" id="major" aria-label="大事件" ${r.kind==='story'?'checked':''}></label>
+ </div>`,secondary('close','取消')+primary('commit','保存记录'))
+ const header=sheet.querySelector('.sheethead')
+ header.insertBefore(sheet.querySelector('.major-control'),header.lastElementChild)
  hintPlaces()
+ hintActivities()
 }
-
+function hintActivities(){
+ const t=$('#activity'),major=$('#major')
+ if(!t||!major)return
+ const note=$('#note').value
+ const tags=emojis(t.value)
+ sheet.querySelectorAll('button[data-a="tagPick"]').forEach(b=>{
+  const active=tags.includes(b.dataset.v)
+  b.classList.toggle('on',active)
+  b.setAttribute('aria-pressed',String(active))
+ })
+ const apple=appleEvent(activityValues(tags,note),note)
+ if(apple&&!major.disabled){major.dataset.manual=String(major.checked);major.checked=true;major.disabled=true}
+ if(!apple&&major.disabled){major.disabled=false;major.checked=major.dataset.manual==='true'}
+ $('#majorHint').textContent=apple?'青苹果 · 自动同步':major.checked?'将同步到群史':'同步到群史'
+}
+function setActivity(text,finish=false){
+ const input=$('#activity')
+ const tags=emojis(text)
+ const leftover=withoutEmoji(text)
+ const partial=leftover&&/^(?:\p{Regional_Indicator}|[0-9*#])$/u.test(leftover)
+ if(!finish&&partial){hintActivities();return}
+ if(leftover&&!/^[\s,，、]+$/u.test(leftover))toast('活动只收 emoji，文字请写在备注里')
+ const value=tags.join('')
+ if(input.value!==value)input.value=value
+ hintActivities()
+}
+function toggleActivity(tag){
+ const tags=emojis($('#activity').value)
+ setActivity((tags.includes(tag)?tags.filter(t=>t!==tag):[...tags,tag]).join(''),true)
+}
 function commit(){
  const v=k=>$('#'+k).value.trim()
- const sel=a=>[...sheet.querySelectorAll(`button[data-a="${a}"].on`)].map(b=>b.dataset.v)
- const picked=sel('person')
+ const picked=[...sheet.querySelectorAll('button[data-a="person"].on')].map(b=>b.dataset.v)
  const others=renamePeople(v('others').toLowerCase())
  const fam=familyMembers(picked.join(' ')+' '+others)
- const automatic=familyPattern.test(others)
- const r=sanitize({...editing,start:v('start'),end:v('end')||v('start'),kind:v('kind'),count:v('count')?+v('count'):null,people:automatic?fam.people:uniq([...picked,...split(others)]),locations:locationList(v('otherCity')),tags:uniq([...sel('tagPick'),...tagsFrom(v('otherTag'))]),note:familyNote(v('note'),fam.description),missing:split(v('missing').toLowerCase()),extra:v('extra')||(fam.incomplete?'家属待确认':'')})
+ const people=uniq((familyPattern.test(others)?fam.people:[...picked,...split(others)]).map(canonicalPerson)).sort(order)
+ const samePeople=people.length===editing.people.length&&people.every((p,i)=>p===editing.people[i])
+ const note=familyNote(v('note'),fam.description)
+ const tags=activityValues([v('activity')],note)
+ const kind=appleEvent(tags,note)?'apple':$('#major').checked?'story':'meet'
+ const oldApple=editing.id&&editing.kind==='apple'&&!editing.people.length&&kind==='apple'
+ if(!people.length&&!oldApple)throw Error('请先选择或输入人物')
+ const missing=[]
+ const extra=fam.incomplete?'家属待确认':samePeople?editing.extra:''
+ const count=null
+ const r=sanitize({...editing,start:v('start'),end:v('end')||v('start'),kind,count,people,locations:locationList(v('otherCity')),tags,note,missing,extra})
+ if(!editing.id){f=initial();page='feed';back=null;goTop()}
  const id=editing.id||newId()
- if(!editing.id){f=initial();page=r.kind==='history'?'history':'feed';back=null;goTop()}
  mutate(id,{...r,id})
 }
+
+
 function drill(data,remember=true){
  if(remember&&page!=='feed'){back={page,f:clone(f),pos:window.scrollY,progress:page==='map'?frame:null}}
  if(data.pair){data.people=uniq([...f.people,...data.pair]).sort(order);delete data.pair}
@@ -1822,7 +1927,7 @@ function photoMarkup(r,full,print=false){
 }
 function photoStrip(r,print){return `<div class="strip">${photoMarkup(r,false,print)}</div>`}
 function album(r){
- if(r.kind==='history')return ''
+ 
  return `<section class="album"><div><b>照片${r.photos?.length?' · '+r.photos.length:''}</b>${btn('attach',icon('plus',15)+'贴照片','textbtn',r.id)}</div><div class="tiles">${photoMarkup(r,true)}</div><small id="picstatus">${r.photos?.length?'':'可多选，先压缩再保存。'}</small></section>`
 }
 async function fillThumb(img){
@@ -1964,24 +2069,21 @@ function handle(b){
  if(k==='event')detail(get(v))
  if(k==='close')close()
  if(k==='menu'||k==='toMenu')menu()
- if(k==='rules')modal('统计口径与隐私',`<div class="note"><h4>场次和天数</h4><p>同日不同场分别计数。聚会天数按自然日去重，连续多天含首尾两日。年度、月份、星期按开始日。自定义日期范围匹配与之有交集的整场记录。</p><h4>成员和地点</h4><p>按年龄顺序展示八人。出席次数只按明确姓名统计。缺席推算和按“一家”等表述补全已确认的伴侣，未说明时不推测。总人数优先使用明确填写的人数，名单不全且未写人数时记为待补。</p><p>地点只需输入一次。地图色块按国内城市、境外国家计，圆点按可识别的具体地点计。地名识别使用离线词典，同名地可能误判。地点不明确时只保留原文，不填色。</p><h4>活动和标签</h4><p>同一场的重复表情只计一次。表情和自定义文字标签分别统计，不推测含义。活动组合仅代表同场出现。</p><h4>数据与照片</h4><p>本机体验仅保存在当前页面，群内共享需登录。附图仅存压缩版，原图请自行保留。图标 Lucide，边界由 DataV、Natural Earth / world-atlas 简化。地名取自 GeoNames（CC BY 4.0）、china-area-data。</p></div>`,'',true)
+ if(k==='rules')modal('统计口径与隐私',`<div class="note"><h4>场次和天数</h4><p>群史里的大事件和青苹果各算一场，早期群史纪事不计场次。跨城聚会在各地各计一次。同日不同场分别计数。聚会天数按自然日去重，连续多天含首尾两日。年度、月份、星期按开始日。自定义日期范围匹配与之有交集的整场记录。</p><h4>成员和地点</h4><p>按年龄顺序展示八人。出席次数只按明确姓名统计。“一家”等表述会补全已确认的伴侣。新旧记录均按出席名单去重计人数。没有出席名单的场次只计场次，不计人次。</p><p>地点只需输入一次。地图色块按国内城市、境外国家计，圆点按可识别的具体地点计。地名识别使用离线词典，同名地可能误判。地点不明确时只保留原文，不填色。</p><h4>活动和标签</h4><p>同一场的重复表情只计一次。只统计 emoji，包括国旗。文字放在备注里。活动组合仅代表同场出现。</p><h4>数据与照片</h4><p>本机体验仅保存在当前页面，群内共享需登录。附图仅存压缩版，原图请自行保留。图标 Lucide，边界由 DataV、Natural Earth / world-atlas 简化。地名取自 GeoNames（CC BY 4.0）、china-area-data。</p></div>`,'',true)
  if(k==='add')editForm()
  if(k==='edit')editForm(get(v))
  if(k==='parse'){
   const s=$('#pasted').value.trim()
   if(!s||s.includes('\n'))return toast('请粘贴一条聚会记录')
-  const temp=parseLine(s,all.flatMap(r=>r.locations))
+  const temp=webLine(s,all.flatMap(r=>r.locations))
   if(!valid(temp.start)||!valid(temp.end))throw Error('日期无效')
-  editing={...temp,id:''};drawForm();toast('请核对日期、人物、地点和标签后再保存')
+  editing={...temp,id:''};drawForm();toast('请核对日期、人物、地点和活动后再保存')
  }
- if(k==='others'||k==='customtags'){
-  const panel=$(k==='others'?'#otherPeople':'#otherTags')
-  panel.hidden=!panel.hidden
-  if(!panel.hidden)panel.querySelector('input').focus()
- }
+ if(k==='others'){const panel=$('#otherPeople');panel.hidden=!panel.hidden;if(!panel.hidden)$('#others').focus()}
  if(k==='guest'){const input=$('#others'),people=split(input.value);input.value=(people.includes(v)?people.filter(x=>x!==v):[...people,v]).join(' ');b.classList.toggle('on',!people.includes(v))}
  if(k==='placePick'){const input=$('#otherCity');const a=locationList(input.value).map(p=>p.name);input.value=(a.includes(v)?a.filter(x=>x!==v):[...a,v]).join('、');hintPlaces()}
- if(['person','tagPick'].includes(k))b.classList.toggle('on')
+ if(k==='person')b.classList.toggle('on')
+ if(k==='tagPick')toggleActivity(v)
  if(k==='commit')commit()
  if(k==='remove')modal('删除这条记录？',`<p>${esc(get(v).start)}　${esc(titleOf(get(v)))}</p><p>删除后可在「更多 → 修改历史」中恢复。</p>`,secondary('event','取消',v)+btn('delete','确认删除','danger',v))
  if(k==='delete')mutate(v,null)
@@ -2019,12 +2121,15 @@ document.addEventListener('keydown',ev=>{
 document.addEventListener('input',ev=>{
  const t=ev.target
  if(t.id==='otherCity')hintPlaces()
+ if(t.id==='activity'&&!ev.isComposing)setActivity(t.value)
+ if(t.id==='note'||t.id==='major')hintActivities()
  if(t.id==='q'&&!ev.isComposing){f.q=t.value;resetFrame();const rr=matched();$('#summary').innerHTML=summary(rr);$('#filters').innerHTML=filters();$('#content').innerHTML=content(rr)}
  if(t.id==='frame'){clearInterval(timer);timer=null;frame=+t.value;updateMap()}
 })
-document.addEventListener('compositionend',ev=>{if(ev.target.id==='q')ev.target.dispatchEvent(new Event('input',{bubbles:true}))})
+document.addEventListener('compositionend',ev=>{if(['activity','q'].includes(ev.target.id))ev.target.dispatchEvent(new Event('input',{bubbles:true}))})
 document.addEventListener('change',ev=>{
  const t=ev.target
+ if(t.id==='activity')setActivity(t.value,true)
  if(t.id==='start'&&($('#end').value===editing.start||$('#end').value<t.value))$('#end').value=t.value
  if(t.id==='calyear'){calendarYear=t.value;render()}
  if(t.id==='statcity'){statCity=t.value;render()}

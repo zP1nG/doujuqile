@@ -260,3 +260,23 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;text-align:
 
 .gate .remember{display:flex;gap:8px;align-items:center;font-weight:450;color:#45625a;margin:-4px 0 16px;min-height:32px}
 .gate .remember input{min-height:0;width:18px;height:18px;margin:0;accent-color:#007153}
+
+.sheethead .major-control{display:flex;align-items:center;gap:9px;cursor:pointer;margin-right:6px}
+.major-control span{display:grid;gap:0;text-align:right}.major-control b{font-size:14px}.major-control small{font-size:11px}
+.major-control input{appearance:none;-webkit-appearance:none;flex:none;cursor:pointer;width:48px;height:28px;margin:0;border:0;border-radius:16px;background:#c7d0cb;box-shadow:inset 0 0 0 1px #203e2710}
+.major-control input:before{content:'';display:block;margin:3px;width:22px;height:22px;background:white;box-shadow:0 1px 3px #0002;border-radius:100%;transition:transform .15s}
+.major-control input:checked{background:var(--green)}.major-control input:checked:before{transform:translateX(20px)}
+.major-control input:disabled{opacity:.68;cursor:default}.major-control input:focus-visible{outline:3px solid #acf1cc}
+.entry .field input#activity{font-size:21px;padding-block:7px;min-height:45px;letter-spacing:.08em}
+.entry .field input#activity::placeholder{font-size:14px;letter-spacing:0}
+.entry .activity-quick{margin-top:8px}.entry .activity-quick .choices{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.entry .activity-quick .choices [data-a="tagPick"]{font-size:20px;min-height:40px;font-family:'Apple Color Emoji','Segoe UI Emoji','Noto Color Emoji',sans-serif}
+.history-event{position:relative}.history-event+.history-event{border-top:1px solid #edf0ee}
+.history-event .story{padding-top:16px;padding-bottom:16px}.history-event .story:after{top:22px}
+.history-event .story small{padding-right:78px;min-height:22px}.history-event .story strong{margin-top:5px}
+.story-photo{position:absolute;top:4px;right:10px;font-size:13px;min-height:44px;min-width:73px;gap:2px}
+.history-event .strip{padding:0 14px 16px 42px}
+.history-event .pic{width:min(90px,calc((100% - 14px) / 3))}
+.emojis,.cloud,.activity-quick,.data .chip{font-variant-emoji:emoji}
+@media(max-width:380px){.entry .activity-quick .choices{grid-template-columns:repeat(5,minmax(0,1fr))}.entry .activity-quick .choices [data-a=tagPick]{font-size:19px}}
+
