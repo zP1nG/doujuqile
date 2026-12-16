@@ -1572,9 +1572,9 @@ function filterDialog(k){
  draft=clone(f);draft.field=k
  let body=''
  if(k==='year')body=choices(['',...years()],[f.year],'choose',x=>x?x+' 年':'全部年份')
- if(k==='people')body=`<div class="switch" id="exact">${btn('exact','包含所选',!f.exact?'active':'','no')}${btn('exact','仅所选成员',f.exact?'active':'','yes')}</div><h4>原群成员</h4>`+choices(core,f.people,'choose')+'<h4>更多</h4>'+choices(morePeople(),f.people,'choose')+'<p class="muted">多选时查找共同出席的聚会。已确认的家属按“一家”等表述计入出席。</p>'
- if(k==='cities')body=choices(citiesList(),f.cities,'choose')+'<p class="muted">勾选多个地点时，符合任意一个即显示。境外按国家归类。</p>'
- if(k==='tags')body='<p class="muted">多选时查找同时包含所选活动的聚会。</p>'+choices(tagsList(),f.tags,'choose')
+ if(k==='people')body=`<div class="switch" id="exact">${btn('exact','包含所选',!f.exact?'active':'','no')}${btn('exact','仅所选成员',f.exact?'active':'','yes')}</div><h4>原群成员</h4>`+choices(core,f.people,'choose')+'<h4>更多</h4>'+choices(morePeople(),f.people,'choose')
+ if(k==='cities')body=choices(citiesList(),f.cities,'choose')
+ if(k==='tags')body=choices(tagsList(),f.tags,'choose')
  if(k==='more')body=`<div class="half">${field('from','开始日期',f.from,'date')}${field('to','结束日期',f.to,'date')}</div><h4>参与人数</h4>`+choices(['','1','2','3','4','5','6','7','8+','?'],[f.size],'size',v=>v==='?'?'未列名单':v?v+' 人':'全部')+'<h4>类型</h4>'+choices(['','meet','apple','story'],[f.kind],'kind',v=>kinds[v]||'全部')
  modal(({year:'年份',cities:'地点',people:'成员',tags:'活动标签',more:'更多筛选'})[k],body,secondary('resetfilter','重置')+primary('apply','确定'))
 }
