@@ -1,0 +1,1958 @@
+
+const el=q=>document.querySelector(q)
+const endpoint=window.JUQI_CLOUD||''
+const explanation=el('#explain')
+const secretEntry=el('#phrase')
+const gateButton=el('#enter')
+if(!endpoint){
+  secretEntry.disabled=true
+  explanation.textContent='共享入口尚未连接。可以先在本机试用，或打开自己的备份。'
+}else{
+  gateButton.disabled=false
+  explanation.textContent='仅群成员可查看和编辑。口令请向群内管理员获取。'
+}
+let ticket='',starting=false
+async function call(path,body){
+ const headers={}
+ if(ticket)headers.Authorization='Bearer '+ticket
+ if(body)headers['Content-Type']='application/json'
+ const ctl=new AbortController()
+ const t=setTimeout(()=>ctl.abort(),38000)
+ try{
+   const result=await fetch(endpoint+path,{headers,method:body?'POST':'GET',body:body?JSON.stringify(body):undefined,credentials:'omit',cache:'no-store',redirect:'error',signal:ctl.signal})
+   if(!result.ok){
+     if(result.status===401&&ticket){ticket='';location.reload()}
+     const problem=await result.json().catch(()=>({}))
+     throw Error(problem.message||'服务暂时不可用，请稍后重试')
+   }
+   if(path.includes('/photos/')||path.includes('/thumbs/')){
+     const bytes=new Uint8Array(await result.arrayBuffer())
+     let s=''
+     for(let i=0;i<bytes.length;i+=16000)s+=String.fromCharCode(...bytes.slice(i,i+16000))
+     return btoa(s)
+   }
+   return result.json()
+ }finally{clearTimeout(t)}
+}
+async function start(mode,backup=null){
+ if(starting)return
+ starting=true
+ const local=mode!=='cloud'
+ let input=secretEntry.value
+ secretEntry.value=''
+ gateButton.disabled=true
+ try{
+   explanation.textContent=local?'正在打开本机数据…':'正在核对群口令…'
+   const snap=local?(backup||{records:[],changes:[]}):await call('/login',{phrase:input})
+   input=''
+   if(!local){
+     if(!snap.session||!Array.isArray(snap.members?.core))throw Error('登录失败')
+     ticket=snap.session;delete snap.session
+     const deadline=Date.now()+snap.lifetime
+     const end=()=>{ticket='';location.reload()}
+     setTimeout(end,snap.lifetime)
+     window.addEventListener('pageshow',e=>{if(e.persisted||Date.now()>=deadline)end()})
+     document.addEventListener('visibilitychange',()=>{if(Date.now()>=deadline)end()})
+   }
+   if(local&&(!Array.isArray(snap.records)||!Array.isArray(snap.changes)||backup&&backup.format!=='djql-1'))throw Error('请打开都聚齐了导出的 JSON 备份')
+   explanation.textContent='正在加载地图和记录…'
+   const geo=await fetch('./geo.json').then(r=>r.json())
+   const fallback={core:[...new Set(snap.records.flatMap(r=>r.people||[]))].filter(p=>/^[\p{L}0-9_-]{1,30}$/u.test(p)).slice(0,8),aliases:{},partners:{}}
+   const directory=snap.members||fallback
+   if(!Array.isArray(directory.core)||directory.core.length>8||directory.core.some(p=>typeof p!=='string'||!/^[\p{L}0-9_-]{1,30}$/u.test(p))||![directory.aliases,directory.partners].every(a=>a&&typeof a==='object'&&Object.values(a).every(t=>typeof t==='string')))throw Error('成员资料格式错误')
+   const seed=snap.records;const embeddedPhotos=local?snap.media||{}:{}
+   const syncService=local?null:{
+     write:async(id,record,picture={})=>{
+       const expected=snap.versions[id]||0
+       const action=record===null?'delete':expected?(snap.records.some(r=>r.id===id)?'edit':'restore'):'add'
+       const fresh=await call('/update',{operation:crypto.randomUUID(),id,action,record,expected,...picture})
+       replaceState(fresh)
+     },
+     photo:(id,small)=>call((small?'/thumbs/':'/photos/')+id)
+   }
+   function replaceState(fresh){
+      if(fresh.revision<snap.revision)return
+      Object.assign(snap,fresh);all=fresh.records;log=fresh.changes
+   }
+   let busy=false
+   async function refreshCloud(){
+     if(busy||workingPhoto)return
+     busy=true
+     try{
+       const fresh=await call('/records')
+       replaceState(fresh);close();resetFrame();render();toast('已同步最新记录')
+     }catch(e){toast(e.message)}finally{busy=false}
+   }
+   async function saveCloud(id,next){
+     if(busy||workingPhoto)return
+     busy=true
+     toast('正在保存…')
+     try{
+      await syncService.write(id,next)
+      close();resetFrame();render();toast('已同步')
+     }catch(e){toast(e.message)}
+     finally{busy=false}
+   }
+   const icons={"search":"<path d=\"m21 21-4.34-4.34\"/><circle cx=\"11\" cy=\"11\" r=\"8\"/>","ellipsis":"<circle cx=\"12\" cy=\"12\" r=\"1\"/><circle cx=\"19\" cy=\"12\" r=\"1\"/><circle cx=\"5\" cy=\"12\" r=\"1\"/>","chevron-down":"<path d=\"m6 9 6 6 6-6\"/>","chevron-right":"<path d=\"m9 18 6-6-6-6\"/>","chevron-left":"<path d=\"m15 18-6-6 6-6\"/>","plus":"<path d=\"M5 12h14\"/><path d=\"M12 5v14\"/>","x":"<path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/>","check":"<path d=\"M20 6 9 17l-5-5\"/>","calendar-days":"<path d=\"M8 2v4\"/><path d=\"M16 2v4\"/><rect width=\"18\" height=\"18\" x=\"3\" y=\"4\" rx=\"2\"/><path d=\"M3 10h18\"/><path d=\"M8 14h.01\"/><path d=\"M12 14h.01\"/><path d=\"M16 14h.01\"/><path d=\"M8 18h.01\"/><path d=\"M12 18h.01\"/><path d=\"M16 18h.01\"/>","users-round":"<path d=\"M18 21a8 8 0 0 0-16 0\"/><circle cx=\"10\" cy=\"8\" r=\"5\"/><path d=\"M22 20c0-3.37-2-6.5-4-8a5 5 0 0 0-.45-8.3\"/>","map-pin":"<path d=\"M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0\"/><circle cx=\"12\" cy=\"10\" r=\"3\"/>","tag":"<path d=\"M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z\"/><circle cx=\"7.5\" cy=\"7.5\" r=\".5\" fill=\"currentColor\"/>","list-filter":"<path d=\"M2 5h20\"/><path d=\"M6 12h12\"/><path d=\"M9 19h6\"/>","sliders-horizontal":"<path d=\"M10 5H3\"/><path d=\"M12 19H3\"/><path d=\"M14 3v4\"/><path d=\"M16 17v4\"/><path d=\"M21 12h-9\"/><path d=\"M21 19h-5\"/><path d=\"M21 5h-7\"/><path d=\"M8 10v4\"/><path d=\"M8 12H3\"/>","history":"<path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"/><path d=\"M3 3v5h5\"/><path d=\"M12 7v5l4 2\"/>","chart-no-axes-column":"<path d=\"M5 21v-6\"/><path d=\"M12 21V3\"/><path d=\"M19 21V9\"/>","map":"<path d=\"M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z\"/><path d=\"M15 5.764v15\"/><path d=\"M9 3.236v15\"/>","book-open":"<path d=\"M12 7v14\"/><path d=\"M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z\"/>","circle-plus":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M8 12h8\"/><path d=\"M12 8v8\"/>","arrow-up-right":"<path d=\"M7 7h10v10\"/><path d=\"M7 17 17 7\"/>","download":"<path d=\"M12 15V3\"/><path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\"/><path d=\"m7 10 5 5 5-5\"/>","upload":"<path d=\"M12 3v12\"/><path d=\"m17 8-5-5-5 5\"/><path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\"/>","pencil":"<path d=\"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z\"/><path d=\"m15 5 4 4\"/>","trash-2":"<path d=\"M10 11v6\"/><path d=\"M14 11v6\"/><path d=\"M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6\"/><path d=\"M3 6h18\"/><path d=\"M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2\"/>","rotate-ccw":"<path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"/><path d=\"M3 3v5h5\"/>","play":"<path d=\"M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z\"/>","pause":"<rect x=\"14\" y=\"3\" width=\"5\" height=\"18\" rx=\"1\"/><rect x=\"5\" y=\"3\" width=\"5\" height=\"18\" rx=\"1\"/>","info":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 16v-4\"/><path d=\"M12 8h.01\"/>","arrow-down-up":"<path d=\"m3 16 4 4 4-4\"/><path d=\"M7 20V4\"/><path d=\"m21 8-4-4-4 4\"/><path d=\"M17 4v16\"/>","move-right":"<path d=\"M18 8L22 12L18 16\"/><path d=\"M2 12H22\"/>","clock-3":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 6v6h4\"/>","calendar-range":"<rect width=\"18\" height=\"18\" x=\"3\" y=\"4\" rx=\"2\"/><path d=\"M16 2v4\"/><path d=\"M3 10h18\"/><path d=\"M8 2v4\"/><path d=\"M17 14h-6\"/><path d=\"M13 18H7\"/><path d=\"M7 14h.01\"/><path d=\"M17 18h.01\"/>","list":"<path d=\"M3 5h.01\"/><path d=\"M3 12h.01\"/><path d=\"M3 19h.01\"/><path d=\"M8 5h13\"/><path d=\"M8 12h13\"/><path d=\"M8 19h13\"/>","clipboard":"<rect width=\"8\" height=\"4\" x=\"8\" y=\"2\" rx=\"1\" ry=\"1\"/><path d=\"M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2\"/>","copy":"<rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\"/><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"/>","cloud-off":"<path d=\"M10.94 5.274A7 7 0 0 1 15.71 10h1.79a4.5 4.5 0 0 1 4.222 6.057\"/><path d=\"M18.796 18.81A4.5 4.5 0 0 1 17.5 19H9A7 7 0 0 1 5.79 5.78\"/><path d=\"m2 2 20 20\"/>","chart-column":"<path d=\"M3 3v16a2 2 0 0 0 2 2h16\"/><path d=\"M18 17V9\"/><path d=\"M13 17V5\"/><path d=\"M8 17v-3\"/>","table-2":"<path d=\"M9 3H5a2 2 0 0 0-2 2v4m6-6h10a2 2 0 0 1 2 2v4M9 3v18m0 0h10a2 2 0 0 0 2-2V9M9 21H5a2 2 0 0 1-2-2V9m0 0h18\"/>","calendar":"<path d=\"M8 2v4\"/><path d=\"M16 2v4\"/><rect width=\"18\" height=\"18\" x=\"3\" y=\"4\" rx=\"2\"/><path d=\"M3 10h18\"/>","check-check":"<path d=\"M18 6 7 17l-5-5\"/><path d=\"m22 10-7.5 7.5L13 16\"/>","user-round":"<circle cx=\"12\" cy=\"8\" r=\"5\"/><path d=\"M20 21a8 8 0 0 0-16 0\"/>","list-todo":"<path d=\"M13 5h8\"/><path d=\"M13 12h8\"/><path d=\"M13 19h8\"/><path d=\"m3 17 2 2 4-4\"/><rect x=\"3\" y=\"4\" width=\"6\" height=\"6\" rx=\"1\"/>","file-text":"<path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"/><path d=\"M10 9H8\"/><path d=\"M16 13H8\"/><path d=\"M16 17H8\"/>","undo-2":"<path d=\"M9 14 4 9l5-5\"/><path d=\"M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11\"/>","list-ordered":"<path d=\"M11 5h10\"/><path d=\"M11 12h10\"/><path d=\"M11 19h10\"/><path d=\"M4 4h1v5\"/><path d=\"M4 9h2\"/><path d=\"M6.5 20H3.4c0-1 2.6-1.925 2.6-3.5a1.5 1.5 0 0 0-2.6-1.02\"/>","arrow-up":"<path d=\"m5 12 7-7 7 7\"/><path d=\"M12 19V5\"/>","arrow-left":"<path d=\"m12 19-7-7 7-7\"/><path d=\"M19 12H5\"/>","settings-2":"<path d=\"M14 17H5\"/><path d=\"M19 7h-9\"/><circle cx=\"17\" cy=\"17\" r=\"3\"/><circle cx=\"7\" cy=\"7\" r=\"3\"/>","route":"<circle cx=\"6\" cy=\"19\" r=\"3\"/><path d=\"M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15\"/><circle cx=\"18\" cy=\"5\" r=\"3\"/>","clipboard-paste":"<path d=\"M11 14h10\"/><path d=\"M16 4h2a2 2 0 0 1 2 2v1.344\"/><path d=\"m17 18 4-4-4-4\"/><path d=\"M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 1.793-1.113\"/><rect x=\"8\" y=\"2\" width=\"8\" height=\"4\" rx=\"1\"/>","calendar-check":"<path d=\"M8 2v4\"/><path d=\"M16 2v4\"/><rect width=\"18\" height=\"18\" x=\"3\" y=\"4\" rx=\"2\"/><path d=\"M3 10h18\"/><path d=\"m9 16 2 2 4-4\"/>","send":"<path d=\"M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z\"/><path d=\"m21.854 2.147-10.94 10.939\"/>","refresh-cw":"<path d=\"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8\"/><path d=\"M21 3v5h-5\"/><path d=\"M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16\"/><path d=\"M8 16H3v5\"/>"}
+const catalog=[
+ {
+  "name": "佳木斯",
+  "country": "中国",
+  "xy": [
+   130.32,
+   46.8
+  ]
+ },
+ {
+  "name": "桦川",
+  "country": "中国",
+  "xy": [
+   130.72,
+   47.02
+  ]
+ },
+ {
+  "name": "哈尔滨",
+  "country": "中国",
+  "xy": [
+   126.64,
+   45.76
+  ]
+ },
+ {
+  "name": "沈阳",
+  "country": "中国",
+  "xy": [
+   123.43,
+   41.8
+  ]
+ },
+ {
+  "name": "北京",
+  "country": "中国",
+  "xy": [
+   116.4,
+   39.9
+  ],
+  "alias": [
+   "Beijing"
+  ]
+ },
+ {
+  "name": "杭州",
+  "country": "中国",
+  "xy": [
+   120.16,
+   30.27
+  ],
+  "alias": [
+   "Hangzhou"
+  ]
+ },
+ {
+  "name": "上海",
+  "country": "中国",
+  "xy": [
+   121.47,
+   31.23
+  ]
+ },
+ {
+  "name": "广州",
+  "country": "中国",
+  "xy": [
+   113.26,
+   23.13
+  ]
+ },
+ {
+  "name": "深圳",
+  "country": "中国",
+  "xy": [
+   114.06,
+   22.55
+  ]
+ },
+ {
+  "name": "香港",
+  "country": "中国",
+  "xy": [
+   114.17,
+   22.3
+  ],
+  "alias": [
+   "HK",
+   "Hong Kong"
+  ]
+ },
+ {
+  "name": "南沙",
+  "country": "中国",
+  "xy": [
+   113.53,
+   22.8
+  ]
+ },
+ {
+  "name": "澳大利亚",
+  "country": "澳大利亚",
+  "xy": [
+   134,
+   -25.6
+  ],
+  "alias": [
+   "Australia"
+  ]
+ },
+ {
+  "name": "成都",
+  "country": "中国",
+  "xy": [
+   104.07,
+   30.67
+  ]
+ },
+ {
+  "name": "天津",
+  "country": "中国",
+  "xy": [
+   117.2,
+   39.13
+  ]
+ },
+ {
+  "name": "武汉",
+  "country": "中国",
+  "xy": [
+   114.3,
+   30.6
+  ]
+ },
+ {
+  "name": "南京",
+  "country": "中国",
+  "xy": [
+   118.8,
+   32.06
+  ]
+ },
+ {
+  "name": "重庆",
+  "country": "中国",
+  "xy": [
+   106.55,
+   29.56
+  ]
+ },
+ {
+  "name": "长沙",
+  "country": "中国",
+  "xy": [
+   112.94,
+   28.23
+  ]
+ },
+ {
+  "name": "大连",
+  "country": "中国",
+  "xy": [
+   121.61,
+   38.91
+  ]
+ },
+ {
+  "name": "三亚",
+  "country": "中国",
+  "xy": [
+   109.51,
+   18.25
+  ]
+ },
+ {
+  "name": "澳门",
+  "country": "中国",
+  "xy": [
+   113.55,
+   22.2
+  ],
+  "alias": [
+   "Macao"
+  ]
+ },
+ {
+  "name": "日本",
+  "country": "日本",
+  "xy": [
+   138,
+   36
+  ],
+  "alias": [
+   "Japan"
+  ]
+ },
+ {
+  "name": "韩国",
+  "country": "韩国",
+  "xy": [
+   127.9,
+   36.4
+  ]
+ },
+ {
+  "name": "马来西亚",
+  "country": "马来西亚",
+  "xy": [
+   102,
+   4.2
+  ]
+ },
+ {
+  "name": "印度尼西亚",
+  "country": "印度尼西亚",
+  "xy": [
+   118,
+   -4
+  ]
+ },
+ {
+  "name": "越南",
+  "country": "越南",
+  "xy": [
+   106,
+   16
+  ]
+ },
+ {
+  "name": "菲律宾",
+  "country": "中国",
+  "xy": [
+   122,
+   12
+  ]
+ },
+ {
+  "name": "西安",
+  "country": "中国",
+  "xy": [
+   108.94,
+   34.34
+  ]
+ },
+ {
+  "name": "青岛",
+  "country": "中国",
+  "xy": [
+   120.38,
+   36.07
+  ]
+ },
+ {
+  "name": "苏州",
+  "country": "中国",
+  "xy": [
+   120.6,
+   31.3
+  ]
+ },
+ {
+  "name": "厦门",
+  "country": "中国",
+  "xy": [
+   118.09,
+   24.48
+  ]
+ },
+ {
+  "name": "长春",
+  "country": "中国",
+  "xy": [
+   125.3,
+   43.82
+  ]
+ },
+ {
+  "name": "珠海",
+  "country": "中国",
+  "xy": [
+   113.58,
+   22.27
+  ]
+ },
+ {
+  "name": "新加坡",
+  "country": "新加坡",
+  "xy": [
+   103.8,
+   1.3
+  ]
+ },
+ {
+  "name": "济南",
+  "country": "中国",
+  "xy": [
+   117,
+   36.65
+  ]
+ },
+ {
+  "name": "郑州",
+  "country": "中国",
+  "xy": [
+   113.63,
+   34.75
+  ]
+ },
+ {
+  "name": "昆明",
+  "country": "中国",
+  "xy": [
+   102.71,
+   25.04
+  ]
+ },
+ {
+  "name": "法国",
+  "country": "法国",
+  "xy": [
+   2.2,
+   46.2
+  ]
+ },
+ {
+  "name": "英国",
+  "country": "英国",
+  "xy": [
+   -2,
+   54
+  ]
+ },
+ {
+  "name": "加拿大",
+  "country": "加拿大",
+  "xy": [
+   -107,
+   56
+  ]
+ },
+ {
+  "name": "美国",
+  "country": "美国",
+  "xy": [
+   -100,
+   39
+  ],
+  "alias": [
+   "USA"
+  ]
+ },
+ {
+  "name": "德国",
+  "country": "德国",
+  "xy": [
+   10,
+   51
+  ]
+ },
+ {
+  "name": "新西兰",
+  "country": "新西兰",
+  "xy": [
+   172,
+   -41
+  ]
+ },
+ {
+  "name": "泰国",
+  "country": "泰国",
+  "xy": [
+   101,
+   15
+  ],
+  "alias": [
+   "Thailand"
+  ]
+ },
+ {
+  "name": "大湾区",
+  "country": "中国",
+  "xy": [
+   113.2,
+   22.6
+  ]
+ },
+ {
+  "name": "意大利",
+  "country": "意大利",
+  "xy": [
+   12,
+   42
+  ]
+ },
+ {
+  "name": "瑞士",
+  "country": "瑞士",
+  "xy": [
+   8,
+   47
+  ]
+ },
+ {
+  "name": "俄罗斯",
+  "country": "俄罗斯",
+  "xy": [
+   97,
+   62
+  ]
+ },
+ {
+  "name": "西班牙",
+  "country": "西班牙",
+  "xy": [
+   -4,
+   40
+  ]
+ },
+ {
+  "name": "印度",
+  "country": "印度",
+  "xy": [
+   78,
+   21
+  ]
+ },
+ {
+  "name": "土耳其",
+  "country": "土耳其",
+  "xy": [
+   35,
+   39
+  ]
+ },
+ {
+  "name": "冰岛",
+  "country": "冰岛",
+  "xy": [
+   -19,
+   65
+  ]
+ },
+ {
+  "name": "荷兰",
+  "country": "荷兰",
+  "xy": [
+   5.5,
+   52
+  ]
+ },
+ {
+  "name": "埃及",
+  "country": "埃及",
+  "xy": [
+   30,
+   27
+  ]
+ },
+ {
+  "name": "阿联酋",
+  "country": "阿联酋",
+  "xy": [
+   54,
+   24
+  ]
+ },
+ {
+  "name": "葡萄牙",
+  "country": "葡萄牙",
+  "xy": [
+   -8,
+   39
+  ]
+ },
+ {
+  "name": "巴西",
+  "country": "巴西",
+  "xy": [
+   -53,
+   -10
+  ]
+ },
+ {
+  "name": "墨西哥",
+  "country": "墨西哥",
+  "xy": [
+   -102,
+   23
+  ]
+ },
+ {
+  "name": "南非",
+  "country": "南非",
+  "xy": [
+   25,
+   -29
+  ]
+ },
+ {
+  "name": "阿根廷",
+  "country": "阿根廷",
+  "xy": [
+   -64,
+   -34
+  ]
+ },
+ {
+  "name": "爱尔兰",
+  "country": "爱尔兰",
+  "xy": [
+   -8,
+   53
+  ]
+ },
+ {
+  "name": "希腊",
+  "country": "希腊",
+  "xy": [
+   22,
+   39
+  ]
+ },
+ {
+  "name": "挪威",
+  "country": "挪威",
+  "xy": [
+   9,
+   62
+  ]
+ },
+ {
+  "name": "瑞典",
+  "country": "瑞典",
+  "xy": [
+   17,
+   62
+  ]
+ },
+ {
+  "name": "芬兰",
+  "country": "芬兰",
+  "xy": [
+   26,
+   64
+  ]
+ },
+ {
+  "name": "丹麦",
+  "country": "丹麦",
+  "xy": [
+   10,
+   56
+  ]
+ },
+ {
+  "name": "捷克",
+  "country": "捷克",
+  "xy": [
+   15.4,
+   49.8
+  ]
+ },
+ {
+  "name": "奥地利",
+  "country": "奥地利",
+  "xy": [
+   14,
+   47
+  ]
+ },
+ {
+  "name": "比利时",
+  "country": "比利时",
+  "xy": [
+   4.6,
+   50.7
+  ]
+ },
+ {
+  "name": "马尔代夫",
+  "country": "马尔代夫",
+  "xy": [
+   73,
+   4
+  ]
+ },
+ {
+  "name": "悉尼",
+  "country": "澳大利亚",
+  "alias": [
+   "Sydney"
+  ]
+ },
+ {
+  "name": "墨尔本",
+  "country": "澳大利亚",
+  "alias": [
+   "Melbourne"
+  ]
+ },
+ {
+  "name": "布里斯班",
+  "country": "澳大利亚",
+  "alias": [
+   "Brisbane"
+  ]
+ },
+ {
+  "name": "澳洲",
+  "country": "澳大利亚"
+ },
+ {
+  "name": "曼谷",
+  "country": "泰国",
+  "alias": [
+   "Bangkok"
+  ]
+ },
+ {
+  "name": "芭提雅",
+  "country": "泰国"
+ },
+ {
+  "name": "清迈",
+  "country": "泰国",
+  "alias": [
+   "Chiang Mai"
+  ]
+ },
+ {
+  "name": "普吉岛",
+  "country": "泰国",
+  "alias": [
+   "Phuket"
+  ],
+  "xy": [
+   98.35,
+   7.95
+  ]
+ },
+ {
+  "name": "东京",
+  "country": "日本",
+  "alias": [
+   "Tokyo"
+  ]
+ },
+ {
+  "name": "京都",
+  "country": "日本",
+  "alias": [
+   "Kyoto"
+  ]
+ },
+ {
+  "name": "大阪",
+  "country": "日本",
+  "alias": [
+   "Osaka"
+  ]
+ },
+ {
+  "name": "札幌",
+  "country": "日本",
+  "alias": [
+   "Sapporo"
+  ]
+ },
+ {
+  "name": "首尔",
+  "country": "韩国",
+  "alias": [
+   "Seoul"
+  ]
+ },
+ {
+  "name": "釜山",
+  "country": "韩国"
+ },
+ {
+  "name": "巴黎",
+  "country": "法国",
+  "alias": [
+   "Paris"
+  ]
+ },
+ {
+  "name": "柏林",
+  "country": "德国",
+  "alias": [
+   "Berlin"
+  ]
+ },
+ {
+  "name": "伦敦",
+  "country": "英国",
+  "alias": [
+   "London"
+  ]
+ },
+ {
+  "name": "纽约",
+  "country": "美国",
+  "alias": [
+   "New York City",
+   "New York"
+  ]
+ },
+ {
+  "name": "洛杉矶",
+  "country": "美国",
+  "alias": [
+   "Los Angeles"
+  ]
+ },
+ {
+  "name": "旧金山",
+  "country": "美国",
+  "alias": [
+   "San Francisco"
+  ]
+ },
+ {
+  "name": "波士顿",
+  "country": "美国"
+ },
+ {
+  "name": "温哥华",
+  "country": "加拿大",
+  "alias": [
+   "Vancouver"
+  ]
+ },
+ {
+  "name": "多伦多",
+  "country": "加拿大",
+  "alias": [
+   "Toronto"
+  ]
+ },
+ {
+  "name": "胡志明市",
+  "country": "越南"
+ },
+ {
+  "name": "巴厘岛",
+  "country": "印度尼西亚"
+ },
+ {
+  "name": "吉隆坡",
+  "country": "马来西亚"
+ },
+ {
+  "name": "奥克兰",
+  "country": "新西兰",
+  "alias": [
+   "Auckland"
+  ]
+ },
+ {
+  "name": "罗马",
+  "country": "意大利",
+  "alias": [
+   "Rome"
+  ]
+ },
+ {
+  "name": "迪拜",
+  "country": "阿联酋"
+ },
+ {
+  "name": "慕尼黑",
+  "country": "德国"
+ },
+ {
+  "name": "苏黎世",
+  "country": "瑞士"
+ },
+ {
+  "name": "马德里",
+  "country": "西班牙"
+ },
+ {
+  "name": "波尔图",
+  "country": "葡萄牙"
+ },
+ {
+  "name": "里斯本",
+  "country": "葡萄牙"
+ },
+ {
+  "name": "米兰",
+  "country": "意大利"
+ },
+ {
+  "name": "布拉格",
+  "country": "捷克"
+ },
+ {
+  "name": "维也纳",
+  "country": "奥地利"
+ },
+ {
+  "name": "美东",
+  "country": "美国"
+ },
+ {
+  "name": "西雅图",
+  "country": "美国",
+  "alias": [
+   "Seattle"
+  ]
+ },
+ {
+  "name": "芝加哥",
+  "country": "美国"
+ },
+ {
+  "name": "华盛顿",
+  "country": "美国",
+  "alias": [
+   "Washington"
+  ]
+ },
+ {
+  "name": "圣地亚哥",
+  "country": "美国"
+ },
+ {
+  "name": "名古屋",
+  "country": "日本"
+ },
+ {
+  "name": "冲绳",
+  "country": "日本"
+ },
+ {
+  "name": "福冈",
+  "country": "日本"
+ },
+ {
+  "name": "普吉",
+  "country": "泰国",
+  "alias": [
+   "Phuket"
+  ],
+  "xy": [
+   98.35,
+   7.95
+  ]
+ },
+ {
+  "name": "岘港",
+  "country": "越南"
+ },
+ {
+  "name": "台北",
+  "country": "中国",
+  "xy": [
+   121.52,
+   25.03
+  ],
+  "alias": [
+   "Taipei"
+  ]
+ },
+ {
+  "name": "高雄",
+  "country": "中国",
+  "xy": [
+   120.31,
+   22.62
+  ]
+ },
+ {
+  "name": "台中",
+  "country": "中国",
+  "xy": [
+   120.67,
+   24.16
+  ]
+ }
+]
+
+
+const memberDirectory=directory
+const core=directory.core
+function canonicalPerson(name){
+ let current=name.trim().toLowerCase()
+ const seen=new Set()
+ while(Object.hasOwn(directory.aliases,current)&&!seen.has(current)){
+  seen.add(current)
+  current=directory.aliases[current].toLowerCase()
+ }
+ return current
+}
+const renamePeople=s=>s.replace(/[a-z]+/gi,v=>Object.hasOwn(directory.aliases,v.toLowerCase())?canonicalPerson(v):v)
+const householdDigits={'一':1,'二':2,'两':2,'三':3,'四':4,'五':5,'六':6,'七':7,'八':8,'九':9,'十':10}
+const familyPattern=/([一二两三四五六七八九十]|\d{1,2})家(?:[一二两三四五六七八九十\d]+人)?/u
+function familyMembers(source,missing=[]){
+ const text=renamePeople(source)
+ const tokens=text.match(/[a-z]{2,10}|(?:[一二两三四五六七八九十]|\d{1,2})家(?:[一二两三四五六七八九十\d]+人)?/gi)||[]
+ const people=[],descriptions=[]
+ let recent=[],incomplete=false
+ for(const token of tokens){
+  const m=token.match(familyPattern)
+  if(!m){const p=canonicalPerson(token);people.push(p);recent.push(p);continue}
+  const n=householdDigits[m[1]]||Number(m[1])
+  const named=recent.slice(-n)
+  const desc=n===1&&named.length?named[0]+token:token
+  descriptions.push(desc)
+  if(!n||named.length!==n)incomplete=true
+  for(const p of named){
+   const partner=Object.hasOwn(directory.partners,p)?canonicalPerson(directory.partners[p]):null
+   if(partner)people.push(partner)
+   else incomplete=true
+  }
+  recent=[]
+ }
+ return {people:uniq(people).filter(p=>!missing.includes(p)).sort(order),description:uniq(descriptions).join('、'),incomplete}
+}
+function familyNote(note,description){
+ return !description||note.includes(description)?note:[note,description].filter(Boolean).join(' · ')
+}
+
+
+
+const regionOf=p=>p.region||p.name
+const searchNames=p=>[p.name,...(p.alias||[])]
+const index=new Map(catalog.flatMap(p=>searchNames(p).map(n=>[n.toLowerCase(),p])))
+const lookup=(obj,s)=>Object.hasOwn(obj,s)?obj[s]:''
+function locate(place){
+ const name=place.trim(),k=name.toLowerCase()
+ const p=index.get(k),city=p?.name||name
+ const domestic=lookup(geo.local,city)||lookup(geo.local,city.replace(/市$/,''))
+ const foreign=(p&&p.country!=='中国'?p.country:'')||lookup(geo.abroad,k)||lookup(geo.abroad,k.replace(/市$/,''))||lookup(geo.abroad,city.toLowerCase())
+ return {name,region:domestic||foreign||city}
+}
+function pointName(p){
+ const key=p.name.toLowerCase(),canon=index.get(key)?.name||p.name
+ return canon.endsWith('市')&&canon.slice(0,-1)===p.region?p.region:canon
+}
+function mapped(k){return !!(lookup(geo.cn,k)||lookup(geo.world,k))}
+function pin(p){
+ const key=pointName(p)
+ if(!mapped(p.region)||lookup(geo.world,p.region)&&key===p.region)return null
+ const manual=index.get(key.toLowerCase())
+ if(manual?.xy)return manual.xy
+ if(lookup(geo.world,p.region)){
+   for(const n of [...(manual?.alias||[]),key,key.replace(/市$/,'')]){
+     const k=n.toLowerCase()
+     if(lookup(geo.abroad,k)===p.region&&lookup(geo.centers,k))return geo.centers[k]
+   }
+   return null
+ }
+ return lookup(geo.centers,key)||lookup(geo.centers,key.replace(/(县|区|市)$/,''))||null
+}
+function locationList(s){
+ return uniq(s.split(/[，,、+／/；;\n]+/).map(t=>t.trim()).flatMap(t=>lookup(geo.abroad,t.toLowerCase())||index.has(t.toLowerCase())?[t]:t.split(/\s+/))).map(locate)
+}
+function extractLocations(text,known=[]){
+ let s=text.replace(/(?:[一二两三四五六七八九十]|\d{1,2})家(?:[一二两三四五六七八九十\d]+人)?/gu,' ').replace(/[和与在]/g,' ')
+ let locations=[],rest=s
+ const knownNames=uniq([...index.keys(),...known.map(p=>p.name||p),...Object.keys(geo.local)]).sort((a,b)=>b.length-a.length)
+ for(const word of knownNames){
+  const i=rest.toLowerCase().indexOf(word.toLowerCase())
+  if(i<0)continue
+  locations.push({i:text.toLowerCase().indexOf(word.toLowerCase()),word:rest.slice(i,i+word.length)})
+  rest=rest.slice(0,i)+' '.repeat(word.length)+rest.slice(i+word.length)
+ }
+ for(const [name] of rest.matchAll(/[\u3400-\u9fff]{2,}|[A-Z][a-z]{2,}(?: [A-Z][a-z]+)*|[a-zA-Z]{3,}/g)){
+  if(core.includes(name.toLowerCase())||/^(昨天|今天|打球|喝酒|唱歌|篮球|婚礼|麻将|烧烤|青苹果)/.test(name))continue
+  if(lookup(geo.abroad,name.toLowerCase())||/^[\u3400-\u9fff]+$/.test(name)){
+   locations.push({i:text.indexOf(name),word:name});rest=rest.replace(name,' ')
+  }
+ }
+ return {locations:uniq(locations.sort((a,b)=>a.i-b.i).map(x=>x.word)).map(locate),rest}
+}
+const uniq=a=>[...new Set(a.filter(Boolean))]
+const split=s=>uniq(s.trim().split(/[\s,，、+／/]+/))
+const ordinal=p=>core.includes(p)?core.indexOf(p):core.length
+const order=(a,b)=>ordinal(a)-ordinal(b)||a.localeCompare(b,'zh')
+const pad=n=>('0'+n).slice(-2)
+const iso=d=>new Date(d).toISOString().slice(0,10)
+const today=()=>iso(Date.now()+28800000)
+const delta=(a,b)=>(Date.parse(b)-Date.parse(a))/86400000
+const plus=(d,n)=>iso(Date.parse(d)+86400000*n)
+const valid=d=>typeof d==='string'&&/^(19|20)\d\d-\d\d-\d\d$/.test(d)&&!isNaN(Date.parse(d))&&iso(d)===d
+function dates(a,b){return Array.from({length:delta(a,b)+1},(_,i)=>plus(a,i))}
+const newest=(a,b)=>b.start.localeCompare(a.start)||b.id.localeCompare(a.id)
+const segmenter=Intl.Segmenter?new Intl.Segmenter('zh',{granularity:'grapheme'}):{segment:s=>Array.from(s,segment=>({segment}))}
+function emojis(s){
+ const out=[]
+ for(const {segment} of segmenter.segment(s))if(/[\p{Extended_Pictographic}\p{Regional_Indicator}]/u.test(segment)) out.push(segment.replace(/\ufe0f/g,''))
+ return uniq(out)
+}
+function tagsFrom(s){
+ s=s.replaceAll('\ufe0f','')
+ const e=emojis(s)
+ for(const x of e)s=s.replaceAll(x,' ')
+ return uniq([...e,...split(s.replace(/[\ufe0f#]/g,''))])
+}
+function parseLine(line,known=[],me=''){
+ line=renamePeople(line)
+ let s=line.trim(), start=today(),end=start
+ const match=s.match(/^(\d{4})[./-](\d{1,2})[./-](\d{1,2})(?:\s*[-~～—至]\s*(?:(\d{4})[./-])?(?:(\d{1,2})[./-])?(\d{1,2}))?/)
+ if(match){
+   const [full,y,m,d,ey,em,ed]=match
+   start=y+'-'+pad(m)+'-'+pad(d)
+   end=ed?(ey||(+y+Number(!!em&&+em<+m)))+'-'+pad(em||m)+'-'+pad(ed):start
+   s=s.slice(full.length).trim()
+ } else if(s.startsWith('昨天')){start=end=plus(start,-1);s=s.slice(2)}
+ const obj={start,end,kind:'meet',people:[],cities:[],locations:[],tags:[],note:'',count:null,missing:[],extra:'',raw:line.trim()}
+ if(/^(群史[：:\s]|.*四字首次|.*群聊没有名字|.*给群聊命名)/.test(s))return {...obj,kind:'history',note:s}
+ const missing=split(s.match(/缺(?:席)?\s*([a-z ]+)/i)?.[1]||'').sort(order)
+ const count=Number(s.match(/(\d+)人聚齐/)?.[1]||s.match(/(\d+)\/\d+聚齐/)?.[1])||(s.includes('两家四人')?4:null)
+ const head=s.replace(/[（(][^）)]*[）)]/g,' ')
+ const prefix=head.split(/聚齐|青苹果|[（(]/)[0].replace(/缺(?:席)?\s*[a-z ]+/gi,'')
+ const {locations,rest}=extractLocations(prefix,known)
+ const cities=uniq(locations.map(regionOf))
+ if(s.includes('青苹果')){
+   return {...obj,kind:'apple',locations,cities,tags:emojis(head),missing,note:s.replace(/^🍏/,''),count,extra:missing.length?'仅据缺席名单推算':''}
+ }
+ let familyText=prefix
+ for(const p of locations)familyText=familyText.replace(p.name,' ')
+ const family=familyMembers(familyText.replace(/^我/,me?me+' ':' '),missing)
+ const people=family.people
+ const tags=emojis(head)
+ const extra=family.incomplete?'家属待确认':''
+ let note=s.match(/[（(](.*)[）)]/)?.[1]||''
+ const tail=s.split('聚齐').slice(1).join('聚齐').split(/[（(]/)[0].replace(/[\p{Extended_Pictographic}\p{Regional_Indicator}\u200d\ufe0f。.,，]/gu,' ').trim()
+ if(tail&&!note)note=tail
+ const isStory=s.includes('婚礼')
+ if((!match&&!family.description)||(!s.includes('聚齐')&&!family.description)||isStory)note=s
+ note=familyNote(note,family.description)
+ if(count>people.length&&!extra) obj.extra='部分名单待补'
+ return {...obj,kind:isStory?'story':'meet',people,locations,cities,missing,tags,extra:extra||obj.extra,note,count}
+}
+function sanitize(input){
+ const {start,end,kind,count}=input
+ if(!valid(start)||!valid(end)||delta(start,end)<0||delta(start,end)>366)throw Error('请检查起止日期，单条记录最长 367 天')
+ if(!['meet','apple','story','history'].includes(kind))throw Error('类型无效')
+ const o={start,end,kind,count}
+ if(input.photos!=null){
+  if(!Array.isArray(input.photos)||input.photos.length>60||input.photos.some(id=>typeof id!=='string'||!/^[0-9a-f]{64}$/.test(id)))throw Error('图片标识无效')
+  o.photos=uniq(input.photos)
+ }
+ for(const key of ['people','tags','missing']){
+  if(!Array.isArray(input[key])||input[key].length>60||input[key].some(x=>typeof x!=='string'||!x.trim()||x.length>35||/[\u0000-\u001f]/.test(x)))throw Error('请检查成员、地点或标签')
+  o[key]=uniq(input[key].map(x=>x.trim()))
+ }
+ if(!Array.isArray(input.locations)||input.locations.length>20)throw Error('请检查地点')
+ o.locations=uniq(input.locations.map(({name})=>{
+  if(typeof name!=='string'||!name.trim()||name.length>48)throw Error('请检查地点名称')
+  return name.trim()
+ })).map(locate)
+ o.cities=uniq(o.locations.map(regionOf));o.people=uniq(o.people.map(canonicalPerson)).sort(order);o.missing=uniq(o.missing.map(canonicalPerson)).sort(order)
+ if(o.missing.some(p=>o.people.includes(p)))throw Error('同一人不能同时出席和缺席')
+ if(count!==null&&(!Number.isInteger(count)||count<Math.max(1,o.people.length)||count>999))throw Error('总人数不能小于已选人数')
+ for(const key of ['note','extra','raw']){
+   if(typeof input[key]!=='string'||input[key].length>1600)throw Error('请检查备注长度')
+   o[key]=renamePeople(input[key].trim())
+ }
+ if(familyPattern.test(o.extra)&&o.raw){
+  const family=familyMembers(o.raw.split(/聚齐|（|\(/)[0],o.missing)
+  const together=uniq([...o.people,...family.people.filter(p=>Object.values(directory.partners).includes(p))])
+  if(family.description&&(!count||together.length<=count)){
+   o.people=together.sort(order);o.note=familyNote(o.note,o.extra)
+   o.extra=family.incomplete?'家属待确认':''
+  }
+ }
+ if(kind==='meet'&&!o.people.length&&!o.count)throw Error('请至少添加一位参与人或填写人数')
+ if(kind==='history'&&!o.note)throw Error('请填写群史内容')
+ return o
+}
+const sizeOf=r=>r.count??(r.extra||!r.people.length?null:r.people.length)
+function pairData(rows,a,b) {
+ const rr=rows.filter(r=>r.people.includes(a)&&r.people.includes(b)).sort((a,b)=>a.start.localeCompare(b.start))
+ let gap=null,last=''
+ for(const r of rr){
+  if(last)gap=Math.max(gap||0,delta(last,r.start))
+  if(r.end>last)last=r.end
+ }
+ return {n:rr.length,last,gap}
+}
+function initial(){return {q:'',year:'',from:'',to:'',people:[],cities:[],tags:[],exact:false,size:'',day:'',weekday:'',month:'',kind:'',point:'',pin:''}}
+function matches(r,f){
+ const m=r.start.slice(5,7), y=r.start.slice(0,4)
+ const text=[r.note,r.extra,...r.locations.flatMap(p=>[p.name,...searchNames(index.get(p.name.toLowerCase())||p)]),...r.cities,...r.people,...r.tags,r.start,r.end].join(' ').replaceAll('\ufe0f','').toLowerCase()
+ const n=sizeOf(r)
+ return (!f.pin||r.locations.some(p=>pointName(p)===f.pin))&&(!f.year||f.year===y)&&(!f.from||r.end>=f.from)&&(!f.to||r.start<=f.to)
+ &&(!f.month||f.month===m)&&(!f.day||(r.start<=f.day&&r.end>=f.day))&&(!f.point||r.start===f.point)
+ &&(!f.weekday||+f.weekday===new Date(r.start).getUTCDay())
+ &&(!f.size||(f.size==='?'?n===null:f.size==='8+'?n>=8:n===+f.size))
+ &&f.people.every(p=>r.people.includes(p))&&(!f.exact||!f.people.length||n===f.people.length&&r.people.length===n)
+ &&(!f.cities.length||f.cities.some(c=>r.cities.includes(c)))&&f.tags.every(t=>r.tags.includes(t))
+ &&(!f.kind||f.kind===r.kind)
+ &&renamePeople(f.q.trim()).replaceAll('\ufe0f','').toLowerCase().split(/\s+/).every(t=>text.includes(t))
+}
+
+
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+const icon=(k,n=18)=>`<svg width="${n}" height="${n}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[k]||''}</svg>`
+const logo=`<svg width="33" height="34" viewBox="0 0 42 44" fill="none" aria-hidden="true"><path d="M20.8 12C19 5 25.4.6 32 1.6 32 8 28.1 12 20.8 12Z" fill="#83bc47"/><path d="M20.7 14.5C5 5.8-2.8 23.8 8.8 38.6 13 44 17 40 21 40s8.5 4 12.5-1.4C45 23.8 36.8 6 20.7 14.5Z" fill="#027453"/><path d="M12.5 29.4q8 8.4 17 0" stroke="white" stroke-width="2.5" stroke-linecap="round"/><circle cx="15.3" cy="23" r="1.8" fill="white"/><circle cx="26.6" cy="23" r="1.8" fill="white"/></svg>`
+const week='日一二三四五六'
+const btn=(action,body,cl='',value='',aria='')=>`<button type="button" class="${cl}" data-a="${action}" data-v="${esc(value)}" ${aria?`aria-label="${esc(aria)}" title="${esc(aria)}"`:''}>${body}</button>`
+const iBtn=(a,i,aria,v='')=>btn(a,icon(i,21),'iconbtn',v,aria)
+const empty=(msg='没有符合条件的记录')=>`<div class="blank">${icon('search',28)}<strong>${msg}</strong>${btn('clear','清空筛选','textbtn')}</div>`
+const groupBy=(a,fn)=>{const map=new Map();for(const r of a){const k=fn(r);if(!map.has(k))map.set(k,[]);map.get(k).push(r)}return [...map]}
+const rank=(rows,fn)=>{const m=new Map();for(const r of rows)for(const k of uniq(fn(r)))m.set(k,(m.get(k)||0)+1);return [...m].sort((a,b)=>b[1]-a[1]||order(a[0],b[0]))}
+function dayCount(a){return uniq(a.flatMap(r=>dates(r.start,r.end))).length}
+function totalText(r){const n=sizeOf(r);return n?n+' 人':r.people.length?r.people.length+' 人以上':'人数待补'}
+const kinds={meet:'日常聚齐',apple:'青苹果',story:'重要聚会',history:'群史纪事'}
+const timeString=(r,long=false)=>{
+ const d=r.start.slice(0,7)===r.end.slice(0,7)?8:r.start.slice(0,4)===r.end.slice(0,4)?5:0
+ return (r.start.slice(long?0:8)+(r.end!==r.start?' – '+r.end.slice(d):'')).replaceAll('-','.')
+}
+const dayLabel=r=>'周'+week[new Date(r.start).getUTCDay()]+(r.end===r.start?'':' · '+(1+delta(r.start,r.end))+' 天')
+function summary(rows){
+ let places=uniq(rows.flatMap(r=>r.cities)).filter(mapped).length
+ const num=(n,label,desc)=>`<div><span>${label}</span><strong>${n}</strong><small>${desc}</small></div>`
+ return `<section class="summary"><svg class="lines" aria-hidden="true" viewBox="0 0 370 140">${Array.from({length:26},(_,i)=>`<path d="M${260+i*6} -30Q${160+i*6} ${28+i*2} ${300+i*7} ${61+i*1.6}T${180+i*6} 175" />`).join('')}</svg>${num(rows.length,'聚齐场次','场')}${num(dayCount(rows),'聚齐天数','天')}${num(places,'点亮区域','处')}</section>`
+}
+function titleOf(r){
+ if(r.kind==='apple')return '青苹果 '+(r.note.match(/青苹果\s*(\d+\.\d+)/)?.[1]||'')
+ if(r.kind==='story')return r.note.split(/[，,（(]/)[0].slice(0,25)
+ return uniq(r.locations.map(p=>lookup(geo.world,p.region)?p.region:pointName(p))).join(' · ')||'地点待补'
+}
+function persons(r){
+ const a=r.people.join('  ')
+ if(r.kind==='apple'&&r.missing.length&&!a)return (r.count?r.count+' 人 · ':'')+'缺 '+r.missing.join('  ')
+ return a||totalText(r)
+}
+function timeline(rows,print=false){
+ if(!rows.length)return empty()
+ return groupBy(rows,r=>r.start.slice(0,7)).map(([m,rs])=>`<section class="month"><h3>${m.slice(0,4)} 年 ${+m.slice(5)} 月 <span>${rs.length} 场</span></h3><div class="panel">${rs.map(r=>{
+ const note=r.kind==='apple'?r.note.replace(/^青苹果\s*\d+\.\d+/,''):r.kind==='story'?r.note:[r.extra,r.note].filter(Boolean).join(' · ')
+ const flags=r.tags.filter(t=>/^\p{Regional_Indicator}{2}$/u.test(t)), tags=r.tags.filter(t=>!flags.includes(t))
+ const seen=tags.slice(0,5)
+ const t=seen.map(x=>`<span>${esc(x)}</span>`).join('')+(tags.length>seen.length?`<small>+${tags.length-seen.length}</small>`:'')
+ return `<${print?'div':'button'} class="row${r.photos?.length?' hasphotos':''}" data-a="event" data-v="${esc(r.id)}"><span class="date"><b>${r.start.slice(0,7)===r.end.slice(0,7)?timeString(r):r.start.slice(8)}</b><small>${r.start.slice(0,7)===r.end.slice(0,7)?dayLabel(r):'至 '+r.end.slice(5).replace('-','.')}</small></span><span class="info"><strong>${esc(titleOf(r))} ${esc(flags.join(''))}</strong><span class="people">${esc(persons(r))}</span></span><span class="emojis">${t}</span><span class="remark">${esc(note)}</span>${print?'':icon('chevron-right',16)}</${print?'div':'button'}>${r.photos?.length?photoStrip(r,print):''}`
+ }).join('')}</div></section>`).join('')
+}
+function apples(rows){
+ const arr=rows.filter(r=>r.kind==='apple').sort((a,b)=>a.start.localeCompare(b.start))
+ return `<div class="panel block"><h2>青苹果历届出席</h2><div class="matrix apple" style="--first:40px"><b>届次</b>${core.map(p=>`<b>${p}</b>`).join('')}${arr.map(r=>`<b>${esc(titleOf(r).split(' ')[1]||r.start.slice(2,4))}</b>`+core.map(p=>{
+ let known=r.people.includes(p),absent=r.missing.includes(p),guess=r.extra.includes('推算')
+ return btn('event',absent?'–':known?'●':guess?'○':'?','cell '+(absent?'miss':'hit'),r.id,titleOf(r)+' '+p)
+ }).join('')).join('')}</div><p class="muted">● 已确认　○ 按缺席名单推算　– 缺席　? 未知</p></div>`
+}
+function historyPage(all){
+ const rows=all.filter(r=>r.kind!=='meet').sort((a,b)=>a.start.localeCompare(b.start))
+ return `<div class="two history"><section><h3>大事记 <span>${rows.length} 条</span></h3><div class="panel stories">${rows.map(r=>btn('event',`<small>${r.start.replaceAll('-','.')}</small><strong>${esc(r.note||titleOf(r))}</strong>`,'story '+(r.kind==='apple'?'green':''),r.id)).join('')}</div></section><aside>${apples(all)}<p class="footnote">青苹果和婚礼也计入聚会。建群、命名等独立纪事不计场次。推算的成员不计入个人和双人统计。</p></aside></div>`
+}
+function bars(list,type,format=x=>x,scope={}){
+ const max=Math.max(1,...list.map(l=>l[1]))
+ return `<div class="bars">${list.map(([s,n])=>btn('drill',`<span>${esc(format(s))}</span><i><em style="width:${n/max*100}%"></em></i><b>${n}</b>`,'bar',JSON.stringify({...scope,[type]:s}))).join('')}</div>`
+}
+function panel(title,body,add=''){return `<section class="panel block"><h2>${title}${add}</h2>${body}</section>`}
+function matrix(rows,mode='n'){
+ const names={n:'同场次数',last:'最近同场',gap:'最长间隔'}
+ const pairs=core.flatMap(a=>core.map(b=>a===b?null:pairData(rows,a,b)))
+ const max=Math.max(1,...pairs.map(p=>p?.n||0))
+ return panel('双人记录',`<div class="switch">${Object.entries(names).map(([k,v])=>btn('metric',v,k===mode?'active':'',k)).join('')}</div><div class="matrix"><b></b>${core.map(p=>`<b>${p}</b>`).join('')}${core.map((p,i)=>`<b>${p}</b>`+core.map((q,j)=>{
+ const x=pairs[i*8+j]
+ if(!x)return '<i>·</i>'
+ const v=mode==='last'?x.last?x.last.slice(2,4)+'年<br>'+x.last.slice(5).replace('-','/'):null:x[mode]
+ return btn('drill',v??'–','cell '+(mode==='last'?'tiny':''),JSON.stringify({pair:[p,q]}),p+' + '+q+' '+(x[mode]??'–')).replace('class="cell',`style="--tone:${(0.07+x.n/max*0.65).toFixed(2)};color:${x.n/max>.66?'white':'#12553f'}" class="cell`)
+ }).join('')).join('')}</div><p class="muted">${mode==='n'?'同场包含多人聚会，深色代表更多次。':mode==='last'?'按最近一次共同聚会的结束日期显示。':'单位为天，从上次结束算到下次开始。少于两场显示 –。'}只统计明确出席的成员。</p>`)
+}
+function currentStats(rows){
+ return [rank(rows,r=>r.people),rank(rows,r=>r.cities),rank(rows,r=>r.tags)]
+}
+function staticView(all){
+ const rr=all.filter(r=>r.kind!=='history').sort(newest),[members,cities,tags]=currentStats(rr)
+ const active=new Set(cities.map(([s])=>s))
+ const maps=[false,true].map(global=>{
+  const base=global?{x:0,y:-14,w:365,h:202}:{x:104.5,y:-29,w:67,h:54}
+  return panel(global?'世界 · 国家':'中国 · 城市','<svg style="width:100%;background:#eef5f6;border-radius:10px" viewBox="'+vb(base)+'">'+(global?paths(geo.world,active,'world'):'')+paths(geo.cn,active,'cn')+'</svg>')
+ }).join('')
+ return `<header><div class="wrap"><div class="brand">${logo}都聚齐了</div></div></header><main class="wrap"><div class="preview">文件预览 · 仅供阅读。用支持 JavaScript 的浏览器打开，可筛选和编辑。</div>${summary(rr)}<nav class="jump"><a href="#feed">聚齐记录</a><a href="#stats">数据统计</a><a href="#map">地图</a><a href="#story">群史</a></nav><div id="feed">${timeline(rr,true)}</div><h1 id="stats">数据统计</h1><div class="two"><div>${panel('年度场次',bars(rank(rr,r=>[r.start.slice(0,4)]).sort(),'year'))}${panel('成员出席',bars(members,'people'))}</div><div>${matrix(rr)}${panel('地点',bars(cities,'cities'))}${panel('热门活动',bars(tags.slice(0,12),'tags'))}</div></div><h1 id="map">地图</h1><div class="two">${maps}</div><h1 id="story">群史</h1>${historyPage(all)}</main>`
+}
+
+
+
+const p2=(k,v)=>btn('drill',esc(v),'chip',JSON.stringify(k))
+const counts=(rows,get,keys)=>keys.map(k=>[k,rows.filter(r=>get(r)===k).length])
+const monthNums=Array.from({length:12},(_,i)=>pad(i+1))
+function histogram(rows){
+ const yearsList=uniq(rows.map(r=>r.start.slice(0,4))).sort()
+ const data=yearsList.length>1?counts(rows,r=>r.start.slice(0,4),yearsList):counts(rows,r=>r.start.slice(5,7),monthNums)
+ const max=Math.max(...data.map(d=>d[1]),1)
+ return `<div class="hist">${data.map(([s,n])=>btn('drill',`<b>${n||''}</b><i style="height:${n/max*105}px"></i><small>${s.length===4?s:+s}</small>`,'col',JSON.stringify({[s.length===4?'year':'month']:s}))).join('')}</div>`
+}
+function calendar(rows){
+ let years=uniq(rows.map(r=>r.start.slice(0,4))).sort().reverse()
+ let y=years.includes(calendarYear)?calendarYear:years[0]
+ const c=new Map(groupBy(rows,r=>r.start))
+ const days=dates(y+'-01-01',y+'-12-31'), shift=(new Date(days[0]).getUTCDay()+6)%7
+ const html=`<div class="cal"><div>${'<i></i>'.repeat(shift)}${days.map((d,i)=>{
+ const n=c.get(d)?.length||0
+ const m=+d.slice(5,7)
+ return `<span class="${n?'busy':''}" style="background:${n>1?'#03503e':n?'#29a67b':m%2?'#e8eeea':'#f1f4f2'}"${n?` data-a="drill" data-v="${esc(JSON.stringify({point:d}))}" role="button" tabindex="0" aria-label="${d} ${n} 场"`:''} title="${d} · ${n} 场"></span>`
+ }).join('')}</div><div class="months">${monthNums.map(s=>`<small>${+s}</small>`).join('')}</div></div><p class="muted">以开始日计场次　<i class="sw"></i> 1 场　<i class="sw dark"></i> 2 场及以上</p>`
+ return panel('日历热力图',html,`<select id="calyear" aria-label="热力图年份">${years.map(k=>`<option ${k===y?'selected':''}>${k}</option>`).join('')}</select>`)
+}
+function statPage(rows){
+ const tabs=['概览','成员','地点','活动']
+ let head=`<nav class="statnav">${tabs.map(k=>btn('stat',k,k===stat?'active':'',k)).join('')}</nav>`
+ if(!rows.length)return head+empty()
+ const [people,cities,tags]=currentStats(rows)
+ const peopleByAge=people.slice().sort((a,b)=>order(a[0],b[0]))
+ const years=uniq(rows.map(r=>r.start.slice(0,4))).sort()
+ function breakdown(keys,fac,field){
+  return `<div class="scrolltable"><table><thead><tr><th>${field==='people'?'成员':'地点'}</th>${years.map(t=>`<th>${t.slice(2)}年</th>`).join('')}<th>合计</th></tr></thead><tbody>${keys.map(([k,n])=>`<tr><th>${esc(k)}</th>${years.map(y=>{
+   const cnt=rows.filter(r=>fac(r,k)&&r.start.startsWith(y)).length
+   return `<td>${cnt?btn('drill',cnt,'',JSON.stringify({[field]:k,year:y})):'·'}</td>`
+  }).join('')}<td>${btn('drill',n,'',JSON.stringify({[field]:k}))}</td></tr>`).join('')}</tbody></table></div>`
+ }
+ const grid=(a,b)=>head+`<div class="two"><div>${a}</div><div>${b}</div></div>`
+ if(stat==='概览'){
+   const n=rows.filter(r=>sizeOf(r)!=null).reduce((s,r)=>s+sizeOf(r),0)
+   const u=rows.filter(r=>sizeOf(r)==null).length
+   const sizes=rank(rows,r=>[sizeOf(r)===null?'?':sizeOf(r)>=8?'8+':String(sizeOf(r))]).sort((a,b)=>a[0].localeCompare(b[0],'en',{numeric:true}))
+   const byWeek=counts(rows,r=>String(new Date(r.start).getUTCDay()),['1','2','3','4','5','6','0'])
+   return grid(panel(years.length>1?'年度聚会':'月度聚会',histogram(rows),'<small>单位 · 场</small>')+calendar(rows)+panel('聚会人数',bars(sizes,'size',x=>x==='?'?'未确定':x+' 人')+`<p class="muted">已知 ${n} 人次，另有 ${u} 场总人数待补。</p>`),panel('星期分布',bars(byWeek,'weekday',x=>'周'+week[x]))+panel('月份分布',bars(counts(rows,r=>r.start.slice(5,7),monthNums),'month',x=>+x+' 月'))+`<p class="footnote">周期分布按聚会开始日期。总天数跨场去重，多日聚会只计一场。</p>`)
+ }
+ if(stat==='成员')return grid(matrix(rows,metric)+panel('历年出席',breakdown(peopleByAge,(r,k)=>r.people.includes(k),'people')),panel('出席场次',bars(people,'people'))+panel('到过的地点',bars(people.map(([p])=>[p,uniq(rows.filter(r=>r.people.includes(p)).flatMap(r=>r.cities)).length]).sort((a,b)=>b[1]-a[1]||order(a[0],b[0])),'people')))
+ if(stat==='地点'){
+  let k=cities.some(([x])=>x===statCity)?statCity:cities[0]?.[0]
+  return grid(panel('各地场次',bars(cities,'cities')+`<p class="muted">${rows.filter(r=>!r.cities.length).length} 场未填地点。跨城聚会在各地分别计一次。</p>`)+panel('历年场次',breakdown(cities,(r,k)=>r.cities.includes(k),'cities')),k?panel('当地成员',bars(rank(rows.filter(r=>r.cities.includes(k)),r=>r.people),'people',x=>x,{cities:k}),`<select aria-label="选择地点" id="statcity">${cities.map(([c])=>`<option ${k===c?'selected':''}>${esc(c)}</option>`).join('')}</select>`):'')
+ }
+ const pairs=rank(rows,r=>{const t=[...r.tags].sort();return t.flatMap((a,i)=>t.slice(i+1).map(b=>JSON.stringify([a,b])))})
+ const first=tags[0]?.[1]||1
+ const cloud=`<div class="cloud">${tags.slice(0,24).map(([s,n])=>`<button data-a="drill" data-v="${esc(JSON.stringify({tags:s}))}" style="font-size:${12+Math.sqrt(n/first)*12}px">${esc(s)} <small>${n}</small></button>`).join('')}</div>`
+ return grid(panel('活动分布',cloud+`<p class="muted">同一个标签每场只计一次，点标签查看记录。</p>`)+panel('常见组合',pairs.slice(0,12).map(([p,n])=>btn('drill',`<span>${esc(JSON.parse(p).join(' + '))}</span><b>${n} 场</b>`,'line',JSON.stringify({tags:JSON.parse(p)}))).join('')||'<small>暂无组合</small>'),panel('标签场次',bars(tags,'tags')))
+}
+
+
+const $=s=>document.querySelector(s)
+const clone=x=>JSON.parse(JSON.stringify(x))
+let all=[],log=[],persistent=true
+function readBundle(blob){
+ if(blob.format!=='djql-1'||!Array.isArray(blob.records)||!Array.isArray(blob.changes))throw Error('请选择从这里导出的 JSON 文件')
+ const verify=r=>{if(!r||typeof r.id!=='string'||!/^[a-zA-Z0-9_-]{1,60}$/.test(r.id))throw Error('记录编号无效');return {...sanitize(r),id:r.id}}
+ const data=blob.records.map(verify)
+ // An old backup may have only the partial guest list for a now confirmed event.
+ for(const r of data){
+  const corrected=seed.find(x=>x.id===r.id&&x.start===r.start&&x.count===r.count&&x.kind===r.kind)
+  if(corrected&&r.kind==='story'&&r.extra.includes('待补姓名')&&corrected.people.length===r.count&&r.people.every(p=>corrected.people.includes(p))){
+   r.people=corrected.people.slice();r.extra=''
+  }
+ }
+ if(uniq(data.map(x=>x.id)).length!==data.length)throw Error('编号重复')
+ const changes=blob.changes.map(x=>({date:String(x.date),old:x.old?verify(x.old):null,after:x.after?verify(x.after):null})).filter(e=>e.after||e.old)
+ return {data,changes}
+}
+{const b=readBundle({...snap,format:'djql-1'});all=b.data;log=b.changes}
+let page='feed',f=initial(),stat='概览',statCity='',metric='n',calendarYear='',wideMap=false,frame=null,timer=null,selectedPlace='',back=null,scrollAt=0
+let searchOpen=false,editing=null,draft=null,pending=null,noticeTimer
+const tabs=[['feed','list','记录'],['stats','chart-no-axes-column','统计'],['map','map','地图'],['history','book-open','群史']]
+const app=$('#app'),sheet=$('#sheet')
+const used=r=>r.kind!=='history'
+const meetings=()=>all.filter(used).sort(newest)
+const matched=()=>meetings().filter(r=>(!f.only||f.only.includes(r.id))&&matches(r,f))
+const get=id=>all.find(r=>r.id===id)
+const years=()=>uniq(meetings().map(r=>r.start.slice(0,4))).sort().reverse()
+const roster=()=>uniq([...core,...all.flatMap(r=>r.people)]).sort(order)
+const citiesList=()=>rank(meetings(),r=>r.cities).map(([k])=>k)
+const tagsList=()=>rank(meetings(),r=>r.tags).map(([t])=>t)
+function toast(msg){clearTimeout(noticeTimer);$('#notification').textContent=msg;$('#notification').hidden=false;noticeTimer=setTimeout(()=>$('#notification').hidden=true,3000)}
+function goTop(){window.scrollTo(0,0)}
+function bundle(){return {format:'djql-1',members:directory,records:all,changes:log}}
+function save(){}
+function mutate(id,next){if(syncService)return saveCloud(id,next);
+ const prev=get(id)||null
+ log.unshift({date:new Date().toLocaleString('zh-CN'),old:prev,after:next})
+ all=all.filter(r=>r.id!==id)
+ if(next)all.push(next)
+ save();close();resetFrame();render()
+ if(persistent)toast(next?prev?'记录已更新':'已添加记录':'已删除，可在修改历史中恢复')
+}
+function resetFrame(){camera=null;focusId='';clearInterval(timer);timer=null;frame=null;selectedPlace=''}
+function nav(k){return tabs.map(([id,i,t],idx)=>(idx===2&&k==='mobile'?btn('add',icon('plus',26),'newround','','记一场'):'')+btn('tab',icon(i,19)+t,id===page?'active':'',id)).join('')}
+function render(){
+ const rr=matched()
+ app.innerHTML=`<header><div class="wrap"><button class="brand" data-a="home">${logo}都聚齐了</button><nav class="desktop">${nav('desktop')}</nav><div class="tools">${iBtn('search','search','搜索记录')}${iBtn('menu','ellipsis','更多选项')}${btn('add',icon('plus')+'记一场','primary desktop')}</div></div></header>
+ <main class="wrap">${!persistent?'<div class="preview">当前浏览器无法保存改动，离开前请导出 JSON。</div>':''}
+ ${page==='history'?historyPage(all):`
+ ${mapBack&&page==='map'?btn('mapBack',icon('arrow-left',17)+'返回记录','textbtn back'):''}${back?btn('back',icon('arrow-left',17)+'返回'+(back.page==='map'?'地图':'统计'),'textbtn back'):''}
+ ${searchOpen||f.q?`<div class="searchbox">${icon('search')}<input type="search" id="q" value="${esc(f.q)}" placeholder="搜索地点、成员、活动、备注…" aria-label="搜索">${iBtn('stopsearch','x','关闭搜索')}</div>`:''}
+ <div class="syncstatus"><span>${local?"本机体验 · 离开前请导出 JSON":"群内共享"}</span>${local?"":btn("refresh","同步记录","textbtn")}</div><div id="summary">${summary(rr)}</div><div id="filters">${filters()}</div><div id="content">${content(rr)}</div>`}
+ <footer>都聚齐了　·　成员版</footer></main><nav class="mobile">${nav('mobile')}</nav>`
+}
+function content(rr){return page==='stats'?statPage(rr):page==='map'?mapPage(rr):timeline(rr)}
+function filters(){
+ const labelsF={year:f.year?f.year+' 年':'全部年份',people:f.people.length?f.people.join(' + ')+(f.exact?' 仅':''):'成员',cities:f.cities.join(' / ')||'地点',tags:f.tags.join(' + ')||'活动'}
+ const is=Object.keys(f).some(k=>Array.isArray(f[k])?f[k].length:f[k])
+ const rest=[f.from&&'从 '+f.from,f.to&&'至 '+f.to,f.size&&(f.size==='?'?'人数未定':f.size+' 人'),f.kind&&kinds[f.kind],f.weekday&&'周'+week[+f.weekday],f.month&&+f.month+' 月',f.point,f.pin].filter(Boolean)
+ return `<div class="filters">${Object.entries(labelsF).map(([k,v])=>btn('filter',`<span>${esc(v)}</span>`+icon('chevron-down',13),'select '+(f[k].length?'on':''),k)).join('')}${btn('filter',icon('sliders-horizontal',18),'select more '+(rest.length?'on':''),'more','更多筛选')}</div>${is?`<div class="filtered"><span>${rest.length?esc(rest.join(' · ')):f.exact?'仅所选成员':'已筛选'}</span>${btn('clear','清空筛选 '+icon('x',14),'textbtn')}</div>`:''}`
+}
+function modal(name,html,foot='',sub=false){
+ sheet.innerHTML=`<div class="shade" data-a="close"></div><section class="sheetcard" role="dialog" aria-modal="true" aria-label="${esc(name)}"><div class="sheethead">${sub?iBtn('toMenu','arrow-left','返回'):''}<h2>${esc(name)}</h2>${iBtn('close','x','关闭')}</div><div class="inside">${html}</div>${foot?`<div class="sheetfoot">${foot}</div>`:''}</section>`
+ document.body.classList.add('locked')
+ app.inert=true
+ sheet.hidden=false
+ $('.sheethead button:last-child').focus({preventScroll:true})
+}
+function close(){sheet.hidden=true;sheet.innerHTML='';app.inert=false;document.body.classList.remove('locked')}
+const primary=(a,t,v='')=>btn(a,t,'primary',v)
+const secondary=(a,t,v='')=>btn(a,t,'secondary',v)
+const choices=(arr,current,a,format=x=>x)=>`<div class="choices">${arr.map(k=>btn(a,esc(format(k)),`chip ${current.includes(k)?'on':''}`,k)).join('')}</div>`
+const field=(id,t,v='',type='text',placeholder='')=>`<label class="field">${esc(t)}<input type="${type}" id="${id}" value="${esc(v)}" placeholder="${esc(placeholder)}" ${type==='number'?'min="1" max="999" inputmode="numeric"':''}></label>`
+function filterDialog(k){
+ draft=clone(f);draft.field=k
+ let body=''
+ if(k==='year')body=choices(['',...years()],[f.year],'choose',x=>x?x+' 年':'全部年份')
+ if(k==='people')body=`<div class="switch" id="exact">${btn('exact','包含所选',!f.exact?'active':'','no')}${btn('exact','仅所选成员',f.exact?'active':'','yes')}</div><h4>原群成员</h4>`+choices(core,f.people,'choose')+'<h4>其他参与人</h4>'+choices(roster().slice(core.length),f.people,'choose')+'<p class="muted">多选时查找共同出席的聚会。已确认的家属按“一家”等表述计入出席。</p>'
+ if(k==='cities')body=choices(citiesList(),f.cities,'choose')+'<p class="muted">勾选多个地点时，符合任意一个即显示。境外按国家归类。</p>'
+ if(k==='tags')body='<p class="muted">多选时查找同时包含所选活动的聚会。</p>'+choices(rank(meetings(),r=>r.tags).map(([k])=>k),f.tags,'choose')
+ if(k==='more')body=`<div class="half">${field('from','开始日期',f.from,'date')}${field('to','结束日期',f.to,'date')}</div><h4>参与人数</h4>`+choices(['','2','3','4','5','6','7','8+','?'],[f.size],'size',v=>v==='?'?'待补':v?v+' 人':'全部')+'<h4>类型</h4>'+choices(['','meet','apple','story'],[f.kind],'kind',v=>kinds[v]||'全部')
+ modal(({year:'年份',cities:'地点',people:'成员',tags:'活动标签',more:'更多筛选'})[k],body,secondary('resetfilter','重置')+primary('apply','确定'))
+}
+function applyFilter(reset){
+ const k=draft.field;delete draft.field
+ if(k==='more'){
+  if($('#to').value&&$('#from').value>$('#to').value&&!reset)return toast('开始日期不能晚于结束日期')
+  draft.from=$('#from').value;draft.to=$('#to').value
+  if(reset)for(const key of ['from','to','size','kind','weekday','month','point'])draft[key]=''
+ }else if(reset){draft[k]=initial()[k];if(k==='people')draft.exact=false}
+ f=draft;resetFrame();close();render();goTop()
+}
+function detail(r){
+ if(!r)return
+ const line=(k,v)=>v?`<div class="data"><small>${k}</small><div>${v}</div></div>`:''
+ const show=(k,v,t)=>btn('detailfilter',esc(t||v),'chip',JSON.stringify({[k]:v}))
+ modal(r.kind==='history'?'群史纪事':titleOf(r),
+ `<p class="datebig">${timeString(r,true)}　${dayLabel(r)}</p>`+
+ line('地点',r.locations.map(p=>show('pin',pointName(p),pointName(p)+(p.region!==pointName(p)?' · '+p.region:''))).join(''))+
+ line('地图',r.cities.filter(mapped).map(k=>btn('locate',icon('map-pin',15)+'在地图上看'+(r.cities.length>1?' · '+esc(k):''),'textbtn locate',JSON.stringify([r.id,k]))).join(''))+
+ line('参加',r.people.map(p=>show('people',p)).join(''))+
+ line('缺席',esc(r.missing.join('、')))+
+ (r.kind==='history'?'':line('人数',esc([totalText(r),r.extra].filter(Boolean).join(' · '))))+
+ line('活动',r.tags.map(t=>show('tags',t,t)).join(''))+
+ line('备注',esc(r.note))+album(r)+
+ (r.raw?`<details><summary>查看录入原文</summary><p>${esc(r.raw)}</p></details>`:''),
+ btn('remove',icon('trash-2')+'删除','danger',r.id)+primary('edit',icon('pencil',16)+'编辑记录',r.id))
+}
+const newId=()=>Date.now().toString(36)+'_'+Math.random().toString(36).slice(2)
+function editForm(r=null){
+ editing=r?clone(r):{id:'',start:today(),end:today(),kind:'meet',people:[],locations:[],cities:[],tags:[],note:'',raw:'',missing:[],extra:'',count:null}
+ drawForm()
+}
+
+function drawForm(){
+ const r=editing
+ const other=r.people.filter(p=>!core.includes(p)).join(' ')
+ const moreTags=r.tags.filter(x=>!tagsList().slice(0,10).includes(x)).join(' ')
+ const showMore=r.extra||r.missing.length||r.count||r.kind!=='meet'
+ modal(r.id?'编辑记录':'记一场',
+ `<div class="entry">
+ ${!r.id?`<div class="parser"><input id="pasted" aria-label="粘贴一行" placeholder="也可以粘贴原文识别">${btn('parse',icon('clipboard-paste',16)+'识别','textbtn')}</div>`:''}
+ <div class="half">${field('start','日期',r.start,'date')}${field('end','结束日期',r.end,'date')}</div>
+ <h4>谁来了 ${btn('others',other?'编辑其他成员':'＋ 其他人','textbtn')}</h4>${choices(core,r.people,'person')}
+ <div id="otherPeople" ${other?'':'hidden'}>${field('others','其他参与人',other,'text','缩写用空格隔开')}${choices(roster().slice(core.length),r.people,'guest')}</div>
+ ${field('otherCity','地点',r.locations.map(p=>p.name).join('、'),'text','城市或国家，多地用顿号隔开')}
+ <div id="placeHint" class="muted"></div>
+ ${choices(citiesList().filter(mapped).slice(0,5),[],'placePick')}
+ <h4>活动 ${btn('customtags',moreTags?'编辑其他标签':'＋ 自定义','textbtn')}</h4>${choices(tagsList().slice(0,10),r.tags,'tagPick')}
+ <div id="otherTags" ${moreTags?'':'hidden'}>${field('otherTag','自定义标签',moreTags,'text','文字或 emoji，用空格隔开')}</div>
+ <label class="field">备注<textarea id="note" rows="1" maxlength="1600" placeholder="选填">${esc(r.note)}</textarea></label>
+ <details ${showMore?'open':''}><summary>更多选项 · 类型、人数与缺席</summary><div class="half"><label class="field">记录类型<select id="kind">${Object.entries(kinds).map(([k,v])=>`<option value="${k}" ${r.kind===k?'selected':''}>${v}</option>`).join('')}</select></label>${field('count','总人数（可选）',r.count??'','number','默认按已选成员')}</div>
+ ${field('missing','缺席成员',r.missing.join(' '))}${field('extra','人员说明',r.extra)}</details></div>`,secondary('close','取消')+primary('commit','保存记录'))
+ hintPlaces()
+}
+
+function commit(){
+ const v=k=>$('#'+k).value.trim()
+ const sel=a=>[...sheet.querySelectorAll(`button[data-a="${a}"].on`)].map(b=>b.dataset.v)
+ const picked=sel('person')
+ const others=renamePeople(v('others').toLowerCase())
+ const fam=familyMembers(picked.join(' ')+' '+others)
+ const automatic=familyPattern.test(others)
+ const r=sanitize({...editing,start:v('start'),end:v('end')||v('start'),kind:v('kind'),count:v('count')?+v('count'):null,people:automatic?fam.people:uniq([...picked,...split(others)]),locations:locationList(v('otherCity')),tags:uniq([...sel('tagPick'),...tagsFrom(v('otherTag'))]),note:familyNote(v('note'),fam.description),missing:split(v('missing').toLowerCase()),extra:v('extra')||(fam.incomplete?'家属待确认':'')})
+ const id=editing.id||newId()
+ if(!editing.id){f=initial();page=r.kind==='history'?'history':'feed';back=null;goTop()}
+ mutate(id,{...r,id})
+}
+function drill(data,remember=true){
+ if(remember&&page!=='feed'){back={page,f:clone(f),pos:window.scrollY,progress:page==='map'?frame:null}}
+ if(data.pair){data.people=uniq([...f.people,...data.pair]).sort(order);delete data.pair}
+ for(const k of ['cities','people','tags'])if(data[k]&&!Array.isArray(data[k]))data[k]=k==='cities'?[data[k]]:uniq([...f[k],data[k]])
+ if(page==='map'&&frame!=null)data.only=matched().slice().reverse().slice(0,frame).map(r=>r.id)
+ Object.assign(f,data);resetFrame();page='feed';render();goTop()
+}
+function menu(){
+ const line=(k,i,v)=>btn(k,icon(i,19)+`<span>${v}</span>`+icon('chevron-right',16),'menuline')
+ modal('更多',line('versions','history','修改历史与恢复')+(local?line('json','download','导出 JSON 备份'):'')+line('exit','arrow-left',local?'退出本机体验':'退出登录')+line('rules','info','统计口径与隐私')+
+ `<p class="muted">${local?'当前为本机体验，数据不会上传。离开前请导出备份。':'所有成员都可以修改记录。移除照片后，私有仓库和历史中可能仍有副本。'}</p>`)
+}
+function versions(){
+ modal('修改历史',log.map(({date,old,after},i)=>`<div class="version"><div><b>${old?after?'编辑':'删除':'新增'} · ${esc(titleOf(old||after))}</b><small>${esc((old||after).start)}　${esc(date)}</small></div>${btn('recover','回退','secondary',i)}</div>`).join('')||'<p>还没有修改记录。</p>','',true)
+}
+async function exportFile(type){
+ const media=['html','json'].includes(type)?await photoBackup(type==='json'):{}
+ const rows=page==='history'?all.filter(r=>r.kind!=='meet'):matched()
+ const values=r=>[r.start,r.end,kinds[r.kind],r.locations.map(p=>p.name).join('、'),r.cities.join('、'),r.people.join(' '),sizeOf(r)??'',r.tags.join(' '),r.missing.join(' '),r.extra,r.note]
+ const quote=v=>'"'+String(v).replace(/^(\s*[=+@-])/,"'$1").replaceAll('"','""')+'"'
+ const content=type==='json'?JSON.stringify({...bundle(),media},null,2):type==='txt'?rows.map(r=>values(r).filter((s,i)=>s&&i!==6&&(i!==1||r.end!==r.start)).join(' ')).join('\n'):'\ufeff'+[['日期','结束','类型','原始地点','统计区域','成员','总人数','活动','缺席','人员说明','备注'],...rows.map(values)].map(row=>row.map(quote).join(',')).join('\r\n')
+ const blob=new Blob([content],{type:({html:'text/html',json:'application/json',txt:'text/plain',csv:'text/csv'})[type]+';charset=utf-8'})
+ const el=document.createElement('a')
+ el.href=URL.createObjectURL(blob);el.download='都聚齐了-'+today()+'.'+type;document.body.append(el);el.click();el.remove()
+ setTimeout(()=>URL.revokeObjectURL(el.href),30000)
+}
+
+
+
+
+let camera=null,focusId='',pointers=new Map(),moved=false
+function hintPlaces(){
+ const list=locationList($('#otherCity').value)
+ $('#placeHint').textContent=list.map(p=>mapped(p.region)?(pointName(p)===p.region?'点亮 '+p.region:pointName(p)+' → '+p.region):p.name+' · 仅保存地点').join('　')
+ sheet.querySelectorAll('[data-a=placePick]').forEach(b=>b.classList.toggle('on',list.some(p=>p.name===b.dataset.v)))
+}
+function geoBase(){return wideMap?{x:0,y:-14,w:365,h:202}:{x:104.5,y:-29,w:67,h:54}}
+function cam(){return camera||geoBase()}
+const vb=c=>[c.x-c.w/2,c.y-c.h/2,c.w,c.h].map(v=>v*80).join(' ')
+const mapRows=()=>matched().reverse().slice(0,frame??Infinity).reverse()
+const paths=(layer,current,mode)=>Object.entries(layer).map(([s,d])=>{
+ const active=current.has(s),selected=selectedPlace===s
+ return `<path d="${d}" data-zone="${esc(s)}" ${active?`data-a="place" data-v="${esc(s)}"`:''} fill-rule="evenodd" fill="${selected?'#05533d':active?'#18a879':'#d9e4dc'}" stroke="${selected?'#05533d':active?'#119269':'#fff'}" stroke-width="${active?.65:mode==='cn'&&wideMap?.15:.5}" vector-effect="non-scaling-stroke"/>`
+}).join('')
+function marker(){
+ const r=get(focusId)
+ if(!r||!selectedPlace)return ''
+ const pts=r.locations.filter(p=>p.region===selectedPlace&&pin(p))
+ return pts.map(p=>{
+  const [x,y]=pin(p),u=cam().w*80/360
+  return `<g data-a="event" data-v="${esc(r.id)}" transform="translate(${80*x},${-80*y}) scale(${u})"><circle r="11" fill="#f9be51" opacity=".42"/><circle r="5" fill="#ffae34" stroke="white" stroke-width="2"/></g>`
+ }).join('')
+}
+function regionList(rows){
+ const cities=rank(rows,r=>r.cities)
+ const zoneRows=rows.filter(r=>r.cities.includes(selectedPlace))
+ if(selectedPlace){
+  const top=zoneRows.filter(r=>r.id===focusId),other=zoneRows.filter(r=>r.id!==focusId)
+  const focused=top[0]?.locations.find(p=>p.region===selectedPlace)
+  return `<div class="zoneInfo"><h3>${esc(selectedPlace)} · ${zoneRows.length} 场${btn('recenter','全部地点','textbtn')}</h3>${focused?`<p class="muted">${esc(pointName(focused))} · ${pin(focused)?'圆点表示地名中心，非具体地址':'仅定位到该区域'}</p>`:''}${[...top,...other].map(r=>`<div class="mapitem ${r.id===focusId?'selected':''}">${btn('locate',`<b>${esc(r.locations.map(pointName).join(' · '))}</b><span>${timeString(r,true)}　${esc(persons(r))}</span>`,'maplabel',JSON.stringify([r.id,selectedPlace]))}${iBtn('event','chevron-right','记录详情',r.id)}</div>`).join('')}</div>`
+ }
+ const items=cities.filter(([k])=>mapped(k)&&(wideMap||!lookup(geo.world,k)))
+ const deferred=cities.filter(([k])=>!mapped(k))
+ return `<div class="zoneInfo"><h3>地点 <span>${items.length} 处</span></h3>${items.map(([k,n])=>btn(mapped(k)?'place':'drill',`<span>${esc(k)}${mapped(k)?'':' · 未定位'}</span><b>${n} 场 ${icon('chevron-right',15)}</b>`,'line',mapped(k)?k:JSON.stringify({cities:k}))).join('')||'<p class="muted">这组记录暂无对应地点</p>'}${deferred.map(([k,n])=>btn('drill','仅记录 · '+esc(k)+'　'+n+' 场','line',JSON.stringify({cities:k}))).join('')}</div>`
+}
+function mapPage(rows){
+ if(!rows.length)return empty()
+ const sample=mapRows(),current=new Set(sample.flatMap(r=>r.cities))
+ const num=sample.length
+ return `<div class="two maplay"><div class="panel mapblock"><div class="mapbar"><div class="switch">${btn('wide','中国',!wideMap?'active':'','cn')}${btn('wide','世界',wideMap?'active':'','world')}</div>${btn('recenter',icon('rotate-ccw',16)+' 复位','textbtn')}</div>
+ <div class="viewport"><svg id="geomap" role="img" aria-label="聚齐过的地区" viewBox="${vb(cam())}">${wideMap?paths(geo.world,current,'world'):''}${paths(geo.cn,current,'cn')}<g id="pins">${marker()}</g></svg><div class="zoom">${btn('zoom','＋','',1.6,'放大')}${btn('zoom','−','',.625,'缩小')}</div></div>
+ <div class="maphelp">${selectedPlace?esc(selectedPlace)+(focusId?' · '+timeString(get(focusId),true):' · 点击下方记录定位'):'点色块查看聚会，双指缩放'}</div><div class="player" ${selectedPlace?'hidden':''}>${iBtn('playmap',timer?'pause':'play',timer?'暂停':'按时间播放')}<input id="frame" type="range" min="1" max="${rows.length}" value="${num}" aria-label="时间进度"><small id="asof">${sample[0]?.start.replaceAll('-','.')||''}</small></div></div><div class="panel" id="zones">${regionList(sample)}</div></div><p class="footnote">国内按市级区域，境外按国家。仅选中记录时显示地名中心。大区或未识别地点保留在列表。边界为简化示意，仅用于个人统计。</p>`
+}
+function updateMap(){
+ const rows=mapRows(),active=new Set(rows.flatMap(r=>r.cities))
+ selectedPlace='';focusId=''
+ for(const p of document.querySelectorAll('[data-zone]')){
+  const k=p.dataset.zone,yes=active.has(k)
+  if(yes){p.dataset.a='place';p.dataset.v=k}else delete p.dataset.a
+  p.setAttribute('fill',yes?'#18a879':'#d9e4dc')
+  p.setAttribute('stroke',yes?'#119269':'#fff')
+ }
+ $('#pins').innerHTML=''
+ $('.maphelp').textContent='点色块查看聚会，双指缩放'
+ $('#zones').innerHTML=regionList(rows)
+ $('.player').hidden=false
+ $('#asof').textContent=rows[0]?.start.replaceAll('-','.')||''
+ $('#frame').value=rows.length
+ $('.player button').innerHTML=icon(timer?'pause':'play',21)
+}
+function applyCam(){const g=$('#geomap');if(g){g.setAttribute('viewBox',vb(cam()));$('#pins').innerHTML=marker()}}
+function zoom(z,anchor){
+ const c=cam(),base=geoBase(),width=Math.min(base.w,Math.max(.24,c.w/z))
+ const ratio=width/c.w
+ camera=width===base.w?null:{w:width,h:base.h*width/base.w,x:c.x+(anchor?(anchor.x/80-c.x)*(1-ratio):0),y:c.y+(anchor?(anchor.y/80-c.y)*(1-ratio):0)}
+ applyCam()
+}
+function focusArea(key,id=''){
+ if(!mapped(key))return
+ clearInterval(timer);timer=null;selectedPlace=key;focusId=id;camera=null
+ if(lookup(geo.world,key))wideMap=true
+ else if(wideMap)wideMap=false
+ drawMap()
+ const area=[...document.querySelectorAll('[data-zone]')].find(p=>p.dataset.zone===key)
+ if(!area)return
+ let box=area.getBBox()
+ const base=geoBase()
+ const place=get(id)?.locations.find(p=>p.region===key)
+ const xy=place&&pin(place)
+ if(wideMap){
+  // A country may also contain very distant islands. Fit the main connected
+  // component and nearby islands, or the component containing the chosen city.
+  const bounds=area.getAttribute('d').split('M').filter(Boolean).map(d=>{
+   const parts=d.match(/-?\d+/g).map(Number)
+   let a=0,b=0,l=Infinity,r=-Infinity,t=Infinity,u=-Infinity
+   for(let i=0;i<parts.length;i+=2){
+    a+=parts[i];b+=parts[i+1];l=Math.min(l,a);r=Math.max(r,a);t=Math.min(t,b);u=Math.max(u,b)
+   }
+   return {l,r,t,u,area:(r-l)*(u-t)}
+  }).sort((a,b)=>b.area-a.area)
+  const main=(xy&&bounds.find(m=>m.l<=xy[0]*80&&m.r>=xy[0]*80&&m.t<=-xy[1]*80&&m.u>=-xy[1]*80))||bounds[0]
+  if(main){
+   const margin=Math.max(12,.21*Math.max(main.r-main.l,main.u-main.t))
+   const local=bounds.filter(m=>m.l<=main.r+margin&&m.r>=main.l-margin&&m.t<=main.u+margin&&m.u>=main.t-margin)
+   const x=Math.min(...local.map(m=>m.l)),y=Math.min(...local.map(m=>m.t))
+   box={x,y,width:Math.max(...local.map(m=>m.r))-x,height:Math.max(...local.map(m=>m.u))-y}
+  }
+ }
+ let w=Math.max(.6,(wideMap?1.26:1.55)*Math.max(box.width/80,box.height/80*base.w/base.h))
+ let cx=(box.x+box.width/2)/80,cy=(box.y+box.height/2)/80
+ if(xy&&w>140){w=53;cx=xy[0];cy=-xy[1]}
+ camera={x:cx,y:cy,w:Math.min(w,base.w),h:Math.min(w,base.w)*base.h/base.w}
+ applyCam()
+ const wrap=$('#content')
+ wrap.style.minHeight=Math.max(300,innerHeight-parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--header'))-104)+'px'
+ $('.mapblock').scrollIntoView({block:'start'})
+}
+function mapFromEvent(v){
+ const [id,k]=JSON.parse(v)
+ if(page!=='map'||!mapRows().some(r=>r.id===id)){
+  mapBack={page,f:clone(f),id,pos:window.scrollY,back}
+  page='map';f=initial();back=null;resetFrame();close();render()
+ }else close()
+ focusArea(k,id)
+}
+let mapBack=null
+function mid(state){
+ const [a,b]=[...state.values()]
+ return b?{x:(a.x+b.x)/2,y:(a.y+b.y)/2,d:Math.hypot(a.x-b.x,a.y-b.y)}:{...a,d:0}
+}
+document.addEventListener('pointerdown',e=>{
+ const svg=e.target.closest('#geomap');if(!svg)return
+ if(!pointers.size)moved=false
+ e.target.setPointerCapture?.(e.pointerId)
+ pointers.set(e.pointerId,{x:e.clientX,y:e.clientY})
+})
+document.addEventListener('pointermove',e=>{
+ const svg=$('#geomap')
+ if(!svg||!pointers.has(e.pointerId))return
+ const a=mid(pointers)
+ const q={x:e.clientX,y:e.clientY}
+ if(!moved&&pointers.size===1&&Math.hypot(a.x-q.x,a.y-q.y)<4)return
+ moved=true;pointers.set(e.pointerId,q)
+ const b=mid(pointers),t=svg.getScreenCTM()
+ if(b.d&&a.d)zoom(b.d/a.d,new DOMPoint(b.x,b.y).matrixTransform(t.inverse()))
+ const c=cam()
+ if(c.w<geoBase().w){camera={...c,x:c.x-(b.x-a.x)/t.a/80,y:c.y-(b.y-a.y)/t.d/80};applyCam()}
+})
+for(const type of ['pointerup','pointercancel'])document.addEventListener(type,e=>pointers.delete(e.pointerId))
+document.addEventListener('click',e=>{if(moved&&e.target.closest('#geomap')){e.stopImmediatePropagation();moved=false}},true)
+document.addEventListener('wheel',e=>{
+ const svg=e.target.closest('#geomap');if(!svg||!e.ctrlKey)return
+ e.preventDefault();zoom(Math.exp(-e.deltaY*.01),new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse()))
+},{passive:false})
+
+
+
+const remotePhotos=typeof syncService!=='undefined'&&syncService
+const pictureCache=new Map()
+let photoDB,workingPhoto=false,viewer=null
+function photoDisk(){
+ if(!photoDB)photoDB=new Promise((resolve,reject)=>{
+   const req=indexedDB.open('doujuqile-photos-v1',1)
+   req.onupgradeneeded=()=>req.result.createObjectStore('media')
+   req.onsuccess=()=>resolve(req.result)
+   req.onerror=()=>reject(Error('当前浏览器不能保存照片'))
+ })
+ return photoDB
+}
+async function diskOp(id,value){
+ const db=await photoDisk()
+ return new Promise((resolve,reject)=>{
+  const tx=db.transaction('media',value?'readwrite':'readonly')
+  const obj=tx.objectStore('media')
+  const op=value?obj.put(value,id):obj.get(id)
+  tx.oncomplete=()=>resolve(op.result)
+  tx.onabort=()=>reject(Error('本机保存失败，请检查浏览器存储空间'))
+ })
+}
+const jpeg=s=>typeof s==='string'&&s.length<=450000&&/^\/9j\/[A-Za-z0-9+/]+=*$/.test(s)
+async function loadPicture(id,thumb){
+ const key=(thumb?'small':'full')+id
+ if(!pictureCache.has(key)){
+  const result=(async()=>{
+   let b64
+   if(remotePhotos)b64=await remotePhotos.photo(id,thumb)
+   else{
+    const item=embeddedPhotos[id]
+    b64=item?.[thumb?'thumb':'image']
+   }
+   if(!jpeg(b64))throw Error('照片不可用')
+   return 'data:image/jpeg;base64,'+b64
+  })().catch(e=>{pictureCache.delete(key);throw e})
+  pictureCache.set(key,result)
+  if(pictureCache.size>100)pictureCache.delete(pictureCache.keys().next().value)
+ }
+ return pictureCache.get(key)
+}
+async function resizePhoto(file){
+ const url=URL.createObjectURL(file),img=new Image()
+ try{
+  img.src=url;await img.decode()
+  if(!img.naturalWidth||!img.naturalHeight)throw Error()
+  function encode(edge,limit,quality){
+   const canvas=document.createElement('canvas')
+   for(let i=0;i<12;i++){
+    const ratio=Math.min(1,edge/Math.max(img.naturalWidth,img.naturalHeight))
+    canvas.width=Math.max(1,Math.round(img.naturalWidth*ratio));canvas.height=Math.max(1,Math.round(img.naturalHeight*ratio))
+    const c=canvas.getContext('2d',{alpha:false})
+    c.fillStyle='#fff';c.fillRect(0,0,canvas.width,canvas.height);c.drawImage(img,0,0,canvas.width,canvas.height)
+    const encoded=canvas.toDataURL('image/jpeg',quality).split(',')[1]
+    if(encoded&&encoded.length*.75<=limit)return encoded
+    edge*=.88;quality=Math.max(.54,quality-.045)
+   }
+   throw Error()
+  }
+  return {image:encode(1600,320*1024,.84),thumb:encode(240,16*1024,.74)}
+ }catch{throw Error('这张照片无法读取，请换用 JPEG、PNG 或 WebP')}
+ finally{URL.revokeObjectURL(url)}
+}
+function photoMarkup(r,full,print=false){
+ const images=r.photos||[]
+ return images.slice(0,full?images.length:3).map((id,i)=>{
+  const cached=typeof embeddedPhotos!=='undefined'&&embeddedPhotos[id]?.thumb
+  const src=print&&jpeg(cached)?` src="data:image/jpeg;base64,${cached}"`:''
+  const n=!full&&i===2&&images.length>3?`<span>+${images.length-3}</span>`:''
+  const pic=`<img ${src} alt="" data-thumb="${id}">${n}`
+  return print?`<span class="pic">${pic}</span>`:btn('lightbox',pic,'pic',r.id+'|'+i,'查看第 '+(i+1)+' 张照片')
+ }).join('')
+}
+function photoStrip(r,print){return `<div class="strip">${photoMarkup(r,false,print)}</div>`}
+function album(r){
+ if(r.kind==='history')return ''
+ return `<section class="album"><div><b>照片${r.photos?.length?' · '+r.photos.length:''}</b>${btn('attach',icon('plus',15)+'贴照片','textbtn',r.id)}</div><div class="tiles">${photoMarkup(r,true)}</div><small id="picstatus">${r.photos?.length?'':'可多选，先压缩再保存。'}</small></section>`
+}
+async function fillThumb(img){
+ try{img.src=await loadPicture(img.dataset.thumb,true)}
+ catch{img.alt='加载失败'}
+}
+const lazyThumb='IntersectionObserver' in window?new IntersectionObserver(entries=>{
+ for(const e of entries)if(e.isIntersecting){lazyThumb.unobserve(e.target);fillThumb(e.target)}
+},{rootMargin:'120px'}):null
+new MutationObserver(changes=>{
+ for(const c of changes)for(const node of c.addedNodes)if(node.querySelectorAll)for(const img of node.querySelectorAll('img[data-thumb]')){
+  if(lazyThumb)lazyThumb.observe(img);else fillThumb(img)
+ }
+ if(lazyThumb)for(const c of changes)for(const node of c.removedNodes)if(node.querySelectorAll)for(const img of node.querySelectorAll('img[data-thumb]'))lazyThumb.unobserve(img)
+}).observe(document.body,{subtree:true,childList:true})
+function pickPhotos(id){
+ if(workingPhoto)return
+ const picker=document.createElement('input')
+ picker.type='file';picker.multiple=true;picker.accept='image/*';picker.hidden=true
+ document.body.append(picker)
+ picker.oncancel=()=>picker.remove()
+ picker.onchange=async()=>{
+  const files=Array.from(picker.files);picker.remove()
+  if(!files.length)return
+  if((get(id)?.photos?.length||0)+files.length>60)return toast('每场最多 60 张照片，请少选几张')
+  workingPhoto=true
+  let done=0
+  try{
+   for(const file of files){
+    const current=get(id)
+    if(!current)throw Error('记录不存在')
+    const status=$('#picstatus')
+    if(status)status.textContent='正在处理 '+(done+1)+' / '+files.length
+    const picture=await resizePhoto(file)
+    const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',Uint8Array.from(atob(picture.image),c=>c.charCodeAt(0)))),x=>x.toString(16).padStart(2,'0')).join('')
+    if(!current.photos?.includes(hash)){
+     if(remotePhotos){await remotePhotos.write(id,current,picture);render()}
+     else{
+      embeddedPhotos[hash]=picture
+      const updated={...current,photos:[...(current.photos||[]),hash]}
+      mutate(id,updated)
+     }
+    }
+    done++;detail(get(id))
+   }
+   toast('已处理 '+done+' 张，相同照片只保留一份')
+  }catch(e){if(get(id))detail(get(id));toast('已完成 '+done+' 张。'+e.message)}
+  finally{workingPhoto=false}
+ }
+ picker.click()
+}
+async function openPhoto(id,pos){
+ const r=get(id),n=r?.photos?.length
+ if(!n)return
+ const i=(pos+n)%n,hash=r.photos[i]
+ const box=$('#photoViewer')
+ viewer={id,i}
+ box.innerHTML=`<div class="viewTop">${iBtn('exitphoto','x','返回')}<b>${i+1} / ${n}</b>${iBtn('unlink','trash-2','移除照片')}</div><div class="stage"><img alt=""><span>正在打开…</span></div>${n>1?`<div class="viewBottom">${iBtn('prevphoto','chevron-left','上一张')}${iBtn('nextphoto','chevron-right','下一张')}</div>`:''}`
+ box.hidden=false;document.body.classList.add('locked');app.inert=true
+ const img=box.querySelector('img'),msg=box.querySelector('.stage span')
+ try{img.src=await loadPicture(hash,false);msg.hidden=true}catch{msg.textContent='大图未能加载，点此重试';msg.onclick=()=>openPhoto(id,i)}
+}
+function exitPhoto(){
+ const box=$('#photoViewer');box.hidden=true;box.innerHTML='';viewer=null
+ if(sheet.hidden){app.inert=false;document.body.classList.remove('locked')}
+}
+function setupPhotos(){
+ document.body.insertAdjacentHTML('beforeend','<div id="photoViewer" role="dialog" aria-label="照片" hidden></div>')
+ const box=$('#photoViewer')
+ let start
+ box.addEventListener('touchstart',e=>{start=e.touches.length===1?e.touches[0]:null},{passive:true})
+ box.addEventListener('touchend',e=>{
+  if(!start||!viewer)return
+  const dx=e.changedTouches[0].clientX-start.clientX,dy=e.changedTouches[0].clientY-start.clientY
+  if(Math.abs(dx)>45&&Math.abs(dx)>Math.abs(dy)*1.5)openPhoto(viewer.id,viewer.i+(dx>0?-1:1))
+  start=null
+ },{passive:true})
+ document.addEventListener('keydown',e=>{
+  if(!viewer)return
+  if(e.key==='Escape'){e.stopImmediatePropagation();exitPhoto()}
+  else if(e.key==='ArrowLeft'||e.key==='ArrowRight')openPhoto(viewer.id,viewer.i+(e.key==='ArrowLeft'?-1:1))
+ },true)
+}
+function photoActions(k,v){
+ if(k==='attach')pickPhotos(v)
+ if(k==='lightbox'){const [id,i]=v.split('|');openPhoto(id,+i)}
+ if(k==='exitphoto')exitPhoto()
+ if(viewer&&(k==='prevphoto'||k==='nextphoto'))openPhoto(viewer.id,viewer.i+(k==='prevphoto'?-1:1))
+ if(k==='unlink'&&viewer){
+  const {id,i}=viewer
+  if(!confirm('从这场聚会移除这张照片？修改历史中仍可能保留副本。'))return
+  const r=get(id);exitPhoto()
+  mutate(id,{...r,photos:r.photos.filter((_,j)=>i!==j)})
+ }
+}
+async function photoBackup(includeHistory){
+ const media={}
+ const refs=uniq([...all,...(includeHistory?log:[]).flatMap(h=>[h.old,h.after]).filter(Boolean)].flatMap(r=>r.photos||[]))
+ for(const id of refs){
+  const item=embeddedPhotos[id]||await diskOp(id)
+  if(!item||!jpeg(item.image)||!jpeg(item.thumb))throw Error('部分照片不可用，备份未完成')
+  media[id]=item
+ }
+ return media
+}
+setupPhotos()
+
+
+
+function drawMap(){
+ const target=$('#content')
+ if(target&&page==='map')target.innerHTML=mapPage(matched())
+}
+function handle(b){
+ const k=b.dataset.a,v=b.dataset.v
+ if(!k)return
+ if(workingPhoto)return toast("正在处理照片，请稍候")
+ photoActions(k,v)
+ if(k==='home'||k==='clear'){mapBack=null;if(k==='home')page='feed';back=null;f=initial();searchOpen=false;resetFrame();render();goTop()}
+ if(k==='tab'){mapBack=null;page=v;back=null;searchOpen=!!f.q;resetFrame();render();goTop()}
+ if(k==='back'&&back){const old=back;page=old.page;f=old.f;frame=old.progress;back=null;render();window.scrollTo(0,old.pos)}
+ if(k==='search'){if(page==='history')page='feed';searchOpen=true;render();goTop();$('#q').focus()}
+ if(k==='stopsearch'){searchOpen=false;f.q='';render()}
+ if(k==='stat'){stat=v;render()}
+ if(k==='metric'){metric=v;render()}
+ if(k==='filter')filterDialog(v)
+ if(k==='exact'){draft.exact=v==='yes';for(const child of b.parentNode.children)child.classList.toggle('active',child===b)}
+ if(['choose','size','kind'].includes(k)){
+  const field=k==='choose'?draft.field:k
+  if(Array.isArray(draft[field])){
+   draft[field]=draft[field].includes(v)?draft[field].filter(x=>x!==v):[...draft[field],v]
+   if(field==='people')draft[field].sort(order)
+   b.classList.toggle('on')
+  }else{draft[field]=v;for(const child of b.parentNode.children)child.classList.toggle('on',child===b)}
+ }
+ if(k==='apply'||k==='resetfilter')applyFilter(k==='resetfilter')
+ if(k==='drill')drill(JSON.parse(v))
+ if(k==='detailfilter'){close();f=initial();back=null;page='feed';drill(JSON.parse(v),false)}
+ if(k==='event')detail(get(v))
+ if(k==='close')close()
+ if(k==='menu'||k==='toMenu')menu()
+ if(k==='rules')modal('统计口径与隐私',`<div class="note"><h4>场次和天数</h4><p>同日不同场分别计数。聚会天数按自然日去重，连续多天含首尾两日。年度、月份、星期按开始日。自定义日期范围匹配与之有交集的整场记录。</p><h4>成员和地点</h4><p>按年龄顺序展示八人。出席次数只按明确姓名统计。缺席推算和按“一家”等表述补全已确认的伴侣，未说明时不推测。总人数优先使用明确填写的人数，名单不全且未写人数时记为待补。</p><p>地点只需输入一次。地图色块按国内城市、境外国家计，圆点按可识别的具体地点计。地名识别使用离线词典，同名地可能误判。地点不明确时只保留原文，不填色。</p><h4>活动和标签</h4><p>同一场的重复表情只计一次。表情和自定义文字标签分别统计，不推测含义。活动组合仅代表同场出现。</p><h4>数据与照片</h4><p>本机体验仅保存在当前页面，群内共享需登录。附图仅存压缩版，原图请自行保留。图标 Lucide，边界由 DataV、Natural Earth / world-atlas 简化。地名取自 GeoNames（CC BY 4.0）、china-area-data。</p></div>`,'',true)
+ if(k==='add')editForm()
+ if(k==='edit')editForm(get(v))
+ if(k==='parse'){
+  const s=$('#pasted').value.trim()
+  if(!s||s.includes('\n'))return toast('请粘贴一条聚会记录')
+  const temp=parseLine(s,all.flatMap(r=>r.locations))
+  if(!valid(temp.start)||!valid(temp.end))throw Error('日期无效')
+  editing={...temp,id:''};drawForm();toast('请核对日期、人物、地点和标签后再保存')
+ }
+ if(k==='others'||k==='customtags'){
+  const panel=$(k==='others'?'#otherPeople':'#otherTags')
+  panel.hidden=!panel.hidden
+  if(!panel.hidden)panel.querySelector('input').focus()
+ }
+ if(k==='guest'){const input=$('#others'),people=split(input.value);input.value=(people.includes(v)?people.filter(x=>x!==v):[...people,v]).join(' ');b.classList.toggle('on',!people.includes(v))}
+ if(k==='placePick'){const input=$('#otherCity');const a=locationList(input.value).map(p=>p.name);input.value=(a.includes(v)?a.filter(x=>x!==v):[...a,v]).join('、');hintPlaces()}
+ if(['person','tagPick'].includes(k))b.classList.toggle('on')
+ if(k==='commit')commit()
+ if(k==='remove')modal('删除这条记录？',`<p>${esc(get(v).start)}　${esc(titleOf(get(v)))}</p><p>删除后可在「更多 → 修改历史」中恢复。</p>`,secondary('event','取消',v)+btn('delete','确认删除','danger',v))
+ if(k==='delete')mutate(v,null)
+ if(k==='versions')versions()
+ if(k==='recover'){const h=log[+v];modal('回退这次修改？',`<p>${esc((h.old||h.after).start)}　${esc(titleOf(h.old||h.after))}</p><p>仅回退这一场的内容。当前版本会留在修改历史中。</p>`,secondary('versions','取消')+primary('confirmRecover','回退',v))}
+ if(k==='confirmRecover'){const h=log[+v];mutate((h.old||h.after).id,h.old)}
+ if(k==='json'&&local)exportFile('json').catch(e=>toast(e.message))
+ if(k==='exit'){if(!local||confirm('退出将清除当前页面的记录，确认已备份？')){ticket='';location.reload()}}
+ if(k==='refresh'&&!local)refreshCloud()
+ if(k==='wide'){focusId='';wideMap=v==='world';selectedPlace='';camera=null;drawMap()}
+ if(k==='place')focusArea(v)
+ if(k==='zoom')zoom(+v)
+ if(k==='locate')mapFromEvent(v)
+ if(k==='mapBack'&&mapBack){const prev=mapBack;mapBack=null;page=prev.page;f=prev.f;back=prev.back;resetFrame();render();window.scrollTo(0,prev.pos);detail(get(prev.id))}
+ if(k==='recenter'){selectedPlace='';camera=null;drawMap()}
+ if(k==='playmap'){camera=null;focusId='';selectedPlace='';
+  const max=matched().length
+  if(timer){clearInterval(timer);timer=null}
+  else{
+   if(!frame||frame>=max)frame=1
+   timer=setInterval(()=>{frame=Math.min(frame+1,max);if(frame>=max){clearInterval(timer);timer=null}updateMap()},400)
+  }
+  drawMap()
+ }
+}
+document.addEventListener('click',ev=>{
+ const b=ev.target.closest('[data-a]')
+ if(b){try{handle(b)}catch(e){toast(e.message)}}
+})
+document.addEventListener('keydown',ev=>{
+ if(ev.key==='Escape'&&!sheet.hidden)close()
+ if(ev.key==='Enter'&&ev.target.matches('[role="button"]'))handle(ev.target)
+ if(ev.key==='Enter'&&ev.target.id==='q')ev.target.blur()
+})
+document.addEventListener('input',ev=>{
+ const t=ev.target
+ if(t.id==='otherCity')hintPlaces()
+ if(t.id==='q'&&!ev.isComposing){f.q=t.value;resetFrame();const rr=matched();$('#summary').innerHTML=summary(rr);$('#filters').innerHTML=filters();$('#content').innerHTML=content(rr)}
+ if(t.id==='frame'){clearInterval(timer);timer=null;frame=+t.value;updateMap()}
+})
+document.addEventListener('compositionend',ev=>{if(ev.target.id==='q')ev.target.dispatchEvent(new Event('input',{bubbles:true}))})
+document.addEventListener('change',ev=>{
+ const t=ev.target
+ if(t.id==='start'&&($('#end').value===editing.start||$('#end').value<t.value))$('#end').value=t.value
+ if(t.id==='calyear'){calendarYear=t.value;render()}
+ if(t.id==='statcity'){statCity=t.value;render()}
+})
+
+render()
+ }catch(e){
+   starting=false;ticket='';gateButton.disabled=!endpoint
+   explanation.textContent=e.name==='Error'?e.message:'打开失败，请检查网络或文件格式。'
+ }
+}
+el('#login').onsubmit=e=>{e.preventDefault();if(endpoint)start('cloud')}
+el('#trial').onclick=()=>start('local')
+el('#load').onclick=()=>{
+ const file=document.createElement('input');file.type='file';file.accept='.json,application/json'
+ file.onchange=async()=>{try{if(file.files[0])await start('local',JSON.parse(await file.files[0].text()))}catch{explanation.textContent='备份格式无效'}}
+ file.click()
+}
+

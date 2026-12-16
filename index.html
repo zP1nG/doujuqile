@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https:; base-uri 'none'; form-action 'none'; object-src 'none'">
+<title>都聚齐了</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+ <main class="gate">
+  <div class="gate-card">
+   <div class="gate-brand"><svg width="33" height="34" viewBox="0 0 42 44" fill="none" aria-hidden="true"><path d="M20.8 12C19 5 25.4.6 32 1.6 32 8 28.1 12 20.8 12Z" fill="#83bc47"/><path d="M20.7 14.5C5 5.8-2.8 23.8 8.8 38.6 13 44 17 40 21 40s8.5 4 12.5-1.4C45 23.8 36.8 6 20.7 14.5Z" fill="#027453"/><path d="M12.5 29.4q8 8.4 17 0" stroke="white" stroke-width="2.5" stroke-linecap="round"/><circle cx="15.3" cy="23" r="1.8" fill="white"/><circle cx="26.6" cy="23" r="1.8" fill="white"/></svg></div>
+   <h1>都聚齐了</h1>
+   <p class="intro">成员登录</p>
+   <form id="login">
+    <label for="phrase">群口令</label>
+    <input id="phrase" type="password" autocomplete="off" autocapitalize="none" maxlength="200" placeholder="输入群口令" required>
+    <button class="primary" id="enter" disabled>进入聚齐记录</button>
+   </form>
+   <p id="explain" aria-live="polite">正在检查共享入口…</p>
+   <div class="localChoice"><button type="button" id="trial">本机体验</button><button type="button" id="load">打开本机 JSON 备份</button></div>
+   <noscript>需要允许 JavaScript 才能使用。</noscript>
+  </div>
+ </main>
+</div>
+<div id="sheet" hidden></div><input id="importer" type="file" hidden accept=".json,application/json"><div id="notification" role="status" hidden></div>
+<script src="settings.js"></script><script src="main.js" defer></script>
+</body>
+</html>
