@@ -1344,10 +1344,17 @@ const timeString=(r,long=false)=>{
  return (r.start.slice(long?0:8)+(r.end!==r.start?' – '+r.end.slice(d):'')).replaceAll('-','.')
 }
 const dayLabel=r=>'周'+week[new Date(r.start).getUTCDay()]+(r.end===r.start?'':' · '+(1+delta(r.start,r.end))+' 天')
-function summary(rows){
+function summary(rows){rows=rows.filter(inStats)
  let places=uniq(rows.flatMap(r=>r.cities)).filter(mapped).length
  const num=(n,label,desc)=>`<div><span>${label}</span><strong>${n}</strong><small>${desc}</small></div>`
  return `<section class="summary"><svg class="lines" aria-hidden="true" viewBox="0 0 370 140">${Array.from({length:26},(_,i)=>`<path d="M${260+i*6} -30Q${160+i*6} ${28+i*2} ${300+i*7} ${61+i*1.6}T${180+i*6} 175" />`).join('')}</svg>${num(rows.length,'聚齐场次','场')}${num(dayCount(rows),'聚齐天数','天')}${num(places,'点亮区域','处')}</section>`
+}
+const statsStart='2023-01-01'
+const inStats=r=>r.start>=statsStart
+function attendanceOrder(people){
+ const totals=new Map(people)
+ // Guest rows are already ordered by frequency, then by name.
+ return [...core.map(p=>[p,totals.get(p)||0]),...people.filter(([p])=>!core.includes(p))]
 }
 
 function placeTitle(r){
@@ -1448,13 +1455,13 @@ function statPage(rows){
  let head=`<nav class="statnav">${tabs.map(k=>btn('stat',k,k===stat?'active':'',k)).join('')}</nav>`
  if(!rows.length)return head+empty()
  const [people,cities,tags]=currentStats(rows)
- const peopleByAge=people.slice().sort((a,b)=>order(a[0],b[0]))
+ const attendanceRows=attendanceOrder(people)
  const years=uniq(rows.map(r=>r.start.slice(0,4))).sort()
  function breakdown(keys,fac,field){
   return `<div class="scrolltable"><table><thead><tr><th>${field==='people'?'成员':'地点'}</th>${years.map(t=>`<th>${t.slice(2)}年</th>`).join('')}<th>合计</th></tr></thead><tbody>${keys.map(([k,n])=>`<tr><th>${esc(k)}</th>${years.map(y=>{
    const cnt=rows.filter(r=>fac(r,k)&&r.start.startsWith(y)).length
    return `<td>${cnt?btn('drill',cnt,'',JSON.stringify({[field]:k,year:y})):'·'}</td>`
-  }).join('')}<td>${btn('drill',n,'',JSON.stringify({[field]:k}))}</td></tr>`).join('')}</tbody></table></div>`
+  }).join('')}<td>${n?btn('drill',n,'',JSON.stringify({[field]:k})):'0'}</td></tr>`).join('')}</tbody></table></div>`
  }
  const grid=(a,b)=>head+`<div class="two"><div>${a}</div><div>${b}</div></div>`
  if(stat==='概览'){
@@ -1464,7 +1471,7 @@ function statPage(rows){
    const byWeek=counts(rows,r=>String(new Date(r.start).getUTCDay()),['1','2','3','4','5','6','0'])
    return grid(panel(years.length>1?'年度聚会':'月度聚会',histogram(rows),'<small>单位 · 场</small>')+calendar(rows)+panel('聚会人数',bars(sizes,'size',x=>x==='?'?'未列名单':x+' 人')+`<p class="muted">共 ${n} 人次</p>`),panel('星期分布',bars(byWeek,'weekday',x=>'周'+week[x]))+panel('月份分布',bars(counts(rows,r=>r.start.slice(5,7),monthNums),'month',x=>+x+' 月')))
  }
- if(stat==='成员')return grid(matrix(rows,metric)+panel('历年出席',breakdown(peopleByAge,(r,k)=>r.people.includes(k),'people')),panel('出席场次',bars(people,'people'))+panel('到过的地点',bars(people.map(([p])=>[p,uniq(rows.filter(r=>r.people.includes(p)).flatMap(r=>r.cities)).length]).sort((a,b)=>b[1]-a[1]||order(a[0],b[0])),'people')))
+ if(stat==='成员')return grid(matrix(rows,metric)+panel('历年出席',breakdown(attendanceRows,(r,k)=>r.people.includes(k),'people')),panel('出席场次',bars(people,'people'))+panel('到过的地点',bars(people.map(([p])=>[p,uniq(rows.filter(r=>r.people.includes(p)).flatMap(r=>r.cities)).length]).sort((a,b)=>b[1]-a[1]||order(a[0],b[0])),'people')))
  if(stat==='地点'){
   let k=cities.some(([x])=>x===statCity)?statCity:cities[0]?.[0]
   return grid(panel('各地场次',bars(cities,'cities')+`<p class="muted">${rows.filter(r=>!r.cities.length).length} 场未填地点</p>`)+panel('历年场次',breakdown(cities,(r,k)=>r.cities.includes(k),'cities')),k?panel('当地成员',bars(rank(rows.filter(r=>r.cities.includes(k)),r=>r.people),'people',x=>x,{cities:k}),`<select aria-label="选择地点" id="statcity">${cities.map(([c])=>`<option ${k===c?'selected':''}>${esc(c)}</option>`).join('')}</select>`):'')
@@ -1494,9 +1501,9 @@ const tabs=[['feed','list','记录'],['stats','chart-no-axes-column','统计'],[
 const app=$('#app'),sheet=$('#sheet')
 const used=r=>r.kind!=='history'
 const meetings=()=>all.filter(used).sort(newest)
-const matched=()=>meetings().filter(r=>(!f.only||f.only.includes(r.id))&&matches(r,f))
+const matched=()=>meetings().filter(r=>((page==='feed'&&!back)||inStats(r))&&(!f.only||f.only.includes(r.id))&&matches(r,f))
 const get=id=>all.find(r=>r.id===id)
-const years=()=>uniq(meetings().map(r=>r.start.slice(0,4))).sort().reverse()
+const years=()=>uniq(meetings().filter(inStats).map(r=>r.start.slice(0,4))).sort().reverse()
 const roster=()=>uniq([...core,...all.flatMap(r=>r.people)]).sort(order)
 const citiesList=()=>rank(meetings(),r=>r.cities).map(([k])=>k)
 const tagsList=()=>rank(meetings(),r=>r.tags).map(([t])=>t)
@@ -1513,7 +1520,7 @@ function render(){
  ${mapBack&&page==='map'?btn('mapBack',icon('arrow-left',17)+'返回记录','textbtn back'):''}${back?btn('back',icon('arrow-left',17)+'返回'+(back.page==='map'?'地图':'统计'),'textbtn back'):''}
  ${searchOpen||f.q?`<div class="searchbox">${icon('search')}<input type="search" id="q" value="${esc(f.q)}" placeholder="搜索地点、成员、活动、备注…" aria-label="搜索">${iBtn('stopsearch','x','关闭搜索')}</div>`:''}
  <div class="syncstatus"><span>群内共享</span>${btn("refresh","同步记录","textbtn")}</div><div id="summary">${summary(rr)}</div><div id="filters">${filters()}</div><div id="content">${content(rr)}</div>`}
- <footer>都聚齐了　·　成员版</footer></main><nav class="mobile">${nav('mobile')}</nav>`
+ <footer>都聚齐了</footer></main><nav class="mobile">${nav('mobile')}</nav>`
 }
 function content(rr){return page==='stats'?statPage(rr):page==='map'?mapPage(rr):timeline(rr)}
 function filters(){
@@ -1834,6 +1841,40 @@ async function loadPicture(id,thumb){
  }
  return pictureCache.get(key)
 }
+// Only for JPEGs just produced from the already oriented canvas pixels.
+// WebKit can create fresh Exif and Photoshop headers even for a blank canvas.
+// Keep the color profile and all JPEG coding segments. Never scan image data
+// for marker bytes or recompress the pixels.
+function cleanCanvasJpeg(encoded){
+ const data=atob(encoded)
+ const byte=i=>data.charCodeAt(i)
+ const invalid=()=>{throw Error('无法解析压缩后的 JPEG')}
+ if(byte(0)!==0xff||byte(1)!==0xd8||byte(data.length-2)!==0xff||byte(data.length-1)!==0xd9)invalid()
+ const keep=[]
+ let pos=2,start=0
+ while(pos+4<=data.length){
+  const markerStart=pos
+  if(byte(pos)!==0xff)invalid()
+  while(byte(pos)===0xff)pos++
+  const code=byte(pos++)
+  if(pos+2>data.length||code<0xc0||code===0xd8||code===0xd9)invalid()
+  const length=byte(pos)*256+byte(pos+1)
+  if(length<2||pos+length>data.length-2)invalid()
+  if(code===0xda){
+   if(!keep.length)return encoded
+   keep.push(data.slice(start))
+   return btoa(keep.join(''))
+  }
+  pos+=length
+  // APP1 (Exif/XMP), APP13 (IPTC), COM (free text).
+  if(code===0xe1||code===0xed||code===0xfe){
+   keep.push(data.slice(start,markerStart))
+   start=pos
+  }
+ }
+ invalid()
+}
+
 async function resizePhoto(file){
  const url=URL.createObjectURL(file),img=new Image()
  try{
@@ -1847,7 +1888,7 @@ async function resizePhoto(file){
     const c=canvas.getContext('2d',{alpha:false})
     c.fillStyle='#fff';c.fillRect(0,0,canvas.width,canvas.height);c.drawImage(img,0,0,canvas.width,canvas.height)
     const encoded=canvas.toDataURL('image/jpeg',quality).split(',')[1]
-    if(encoded&&encoded.length*.75<=limit)return encoded
+    if(encoded&&encoded.length*.75<=limit)return cleanCanvasJpeg(encoded)
     edge*=.88;quality=Math.max(.54,quality-.045)
    }
    throw Error()
@@ -1994,7 +2035,7 @@ function handle(b){
  if(k==='event')detail(get(v))
  if(k==='close')close()
  if(k==='menu'||k==='toMenu')menu()
- if(k==='rules')modal('统计口径与隐私',`<div class="note"><h4>场次和天数</h4><p>群史里的大事件和青苹果各算一场，早期群史纪事不计场次。跨城聚会在各地各计一次。同日不同场分别计数。聚会天数按自然日去重，连续多天含首尾两日。年度、月份、星期按开始日。自定义日期范围匹配与之有交集的整场记录。</p><h4>成员和地点</h4><p>按年龄顺序展示八人。出席次数只按明确姓名统计。“一家”等表述会补全已确认的伴侣。新旧记录均按出席名单去重计人数。没有出席名单的场次只计场次，不计人次。</p><p>地点只需输入一次。地图色块按国内城市、境外国家计，圆点按可识别的具体地点计。地名识别使用离线词典，同名地可能误判。地点不明确时只保留原文，不填色。</p><h4>活动和标签</h4><p>同一场的重复表情只计一次。只统计 emoji，包括国旗。文字放在备注里。活动组合仅代表同场出现。</p><h4>数据与照片</h4><p>附图仅存压缩版，原图请自行保留。图标 Lucide，边界由 DataV、Natural Earth / world-atlas 简化。地名取自 GeoNames（CC BY 4.0）、china-area-data。</p></div>`,'',true)
+ if(k==='rules')modal('统计口径与隐私',`<div class="note"><h4>场次和天数</h4><p>统计自 2023 年起，按聚会开始日期计算。青苹果历届出席保留全部届次。跨城聚会在各地各计一次。同日不同场分别计数。聚会天数按自然日去重，连续多天含首尾两日。年度、月份、星期按开始日。自定义日期范围匹配与之有交集的整场记录。</p><h4>成员和地点</h4><p>按年龄顺序展示八人。出席次数只按明确姓名统计。“一家”等表述会补全已确认的伴侣。新旧记录均按出席名单去重计人数。没有出席名单的场次只计场次，不计人次。</p><p>地点只需输入一次。地图色块按国内城市、境外国家计，圆点按可识别的具体地点计。地名识别使用离线词典，同名地可能误判。地点不明确时只保留原文，不填色。</p><h4>活动和标签</h4><p>同一场的重复表情只计一次。只统计 emoji，包括国旗。文字放在备注里。活动组合仅代表同场出现。</p><h4>数据与照片</h4><p>附图仅存压缩版，原图请自行保留。图标 Lucide，边界由 DataV、Natural Earth / world-atlas 简化。地名取自 GeoNames（CC BY 4.0）、china-area-data。</p></div>`,'',true)
  if(k==='add')editForm()
  if(k==='edit')editForm(get(v))
  if(k==='parse'){
