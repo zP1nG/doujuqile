@@ -12,6 +12,74 @@ if(!endpoint){
   explanation.textContent='仅群成员可查看和编辑。口令请向群内管理员获取。'
 }
 let ticket='',starting=false
+// Nothing usable as a standalone bearer credential is written to browser storage.
+const remember=el('#remember')
+const deviceScope=location.pathname.replace(/index\.html$/,'')+'|'+endpoint
+const encoder=new TextEncoder()
+const deviceStorage=(mode,value)=>new Promise((resolve,reject)=>{
+ const req=indexedDB.open('juqi-device-v1',1)
+ req.onupgradeneeded=()=>req.result.createObjectStore('devices')
+ req.onerror=()=>reject(Error('设备存储不可用'))
+ req.onblocked=()=>reject(Error('设备存储不可用'))
+ req.onsuccess=()=>{
+  const db=req.result
+  try{
+   const tx=db.transaction('devices',mode==='read'?'readonly':'readwrite')
+   const store=tx.objectStore('devices')
+   const op=mode==='read'?store.get(deviceScope):mode==='remove'?store.delete(deviceScope):store.put(value,deviceScope)
+   tx.oncomplete=()=>{db.close();resolve(op.result)}
+   tx.onabort=()=>{db.close();reject(Error('设备登录保存失败'))}
+  }catch(err){db.close();reject(err)}
+ }
+})
+async function newDevice(){
+ try{
+  const keys=await crypto.subtle.generateKey({name:'ECDSA',namedCurve:'P-256'},false,['sign','verify'])
+  const encoded=await crypto.subtle.exportKey('spki',keys.publicKey)
+  return {signer:keys.privateKey,publicKey:btoa(String.fromCharCode(...new Uint8Array(encoded)))}
+ }catch{return null}
+}
+async function rememberDevice(snapshot,device){
+ const certificate=snapshot.certificate
+ delete snapshot.certificate
+ if(!certificate||!device||device.signer.extractable||certificate.publicKey!==device.publicKey)return false
+ try{await deviceStorage('write',{certificate,signer:device.signer});return true}catch{return false}
+}
+async function resume(device){
+ const {challenge}=await call('/challenge')
+ const signature=await crypto.subtle.sign({name:'ECDSA',hash:'SHA-256'},device.signer,encoder.encode('juqi-login:'+challenge))
+ const proof=btoa(String.fromCharCode(...new Uint8Array(signature)))
+ const result=await call('/resume',{certificate:device.certificate,challenge,proof})
+ await rememberDevice(result,{signer:device.signer,publicKey:device.certificate.publicKey})
+ return result
+}
+async function forgetDevice(){
+ await deviceStorage('remove').catch(()=>{})
+}
+let leaving=false
+const exits=typeof BroadcastChannel==='function'?new BroadcastChannel('juqi-exit-'+deviceScope):null
+if(exits)exits.onmessage=()=>{if(ticket){ticket='';location.reload()}}
+async function signOut(){
+ if(leaving)return
+ leaving=true;ticket=''
+ await forgetDevice()
+ exits?.postMessage('end')
+ location.reload()
+}
+async function tryResume(){
+ if(!endpoint){remember.disabled=true;return}
+ gateButton.disabled=true
+ try{
+  const device=await deviceStorage('read')
+  if(!device?.signer||device.signer.extractable||!device.certificate)return
+  if(device.certificate.expires<Date.now()){await forgetDevice();return}
+  if(!starting)await start('resume',device)
+ }catch{
+  remember.checked=false;remember.disabled=true
+  explanation.textContent='此浏览器暂不支持记住设备，仍可用群口令登录。'
+ }finally{if(!starting)gateButton.disabled=false}
+}
+
 async function call(path,body){
  const headers={}
  if(ticket)headers.Authorization='Bearer '+ticket
@@ -21,7 +89,7 @@ async function call(path,body){
  try{
    const result=await fetch(endpoint+path,{headers,method:body?'POST':'GET',body:body?JSON.stringify(body):undefined,credentials:'omit',cache:'no-store',redirect:'error',signal:ctl.signal})
    if(!result.ok){
-     if(result.status===401&&ticket){ticket='';location.reload()}
+     if(result.status===401){if(path==='/resume')await forgetDevice();if(ticket){ticket='';location.reload()}}
      const problem=await result.json().catch(()=>({}))
      throw Error(problem.message||'服务暂时不可用，请稍后重试')
    }
@@ -37,22 +105,42 @@ async function call(path,body){
 async function start(mode,backup=null){
  if(starting)return
  starting=true
- const local=mode!=='cloud'
+ const local=mode==='local'
  let input=secretEntry.value
  secretEntry.value=''
  gateButton.disabled=true
  try{
    explanation.textContent=local?'正在打开本机数据…':'正在核对群口令…'
-   const snap=local?(backup||{records:[],changes:[]}):await call('/login',{phrase:input})
+   const device=mode==='cloud'&&remember.checked?await newDevice():null
+   const snap=local?(backup||{records:[],changes:[]}):mode==='resume'?await resume(backup):await call('/login',{phrase:input,publicKey:device?.publicKey})
    input=''
    if(!local){
      if(!snap.session||!Array.isArray(snap.members?.core))throw Error('登录失败')
+     if(mode==='cloud'){
+      if(remember.checked){if(!await rememberDevice(snap,device)){await forgetDevice();setTimeout(()=>toast('此浏览器未能记住设备，本次登录仍可用'),600)}}
+      else await forgetDevice()
+     }
      ticket=snap.session;delete snap.session
-     const deadline=Date.now()+snap.lifetime
+     let deadline=Date.now()+snap.lifetime
      const end=()=>{ticket='';location.reload()}
-     setTimeout(end,snap.lifetime)
+     let refreshing=false
+     const refreshSession=async()=>{
+       if(!ticket||refreshing||leaving)return
+       refreshing=true
+       try{
+        const existing=await deviceStorage('read')
+        if(existing?.signer){
+         const fresh=await resume(existing)
+         if(!leaving){ticket=fresh.session;deadline=Date.now()+fresh.lifetime}
+        }
+       }catch{}finally{
+        refreshing=false
+        if(!leaving){if(Date.now()>=deadline)end();else setTimeout(refreshSession,Math.max(60000,deadline-Date.now()-900000))}
+       }
+     }
+     setTimeout(refreshSession,snap.lifetime-900000)
      window.addEventListener('pageshow',e=>{if(e.persisted||Date.now()>=deadline)end()})
-     document.addEventListener('visibilitychange',()=>{if(Date.now()>=deadline)end()})
+     document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&Date.now()>=deadline)end()})
    }
    if(local&&(!Array.isArray(snap.records)||!Array.isArray(snap.changes)||backup&&backup.format!=='djql-1'))throw Error('请打开都聚齐了导出的 JSON 备份')
    explanation.textContent='正在加载地图和记录…'
@@ -1901,7 +1989,7 @@ function handle(b){
  if(k==='recover'){const h=log[+v];modal('回退这次修改？',`<p>${esc((h.old||h.after).start)}　${esc(titleOf(h.old||h.after))}</p><p>仅回退这一场的内容。当前版本会留在修改历史中。</p>`,secondary('versions','取消')+primary('confirmRecover','回退',v))}
  if(k==='confirmRecover'){const h=log[+v];mutate((h.old||h.after).id,h.old)}
  if(k==='json'&&local)exportFile('json').catch(e=>toast(e.message))
- if(k==='exit'){if(!local||confirm('退出将清除当前页面的记录，确认已备份？')){ticket='';location.reload()}}
+ if(k==='exit'){if(!local)signOut();else if(confirm('退出将清除当前页面的记录，确认已备份？'))location.reload()}
  if(k==='refresh'&&!local)refreshCloud()
  if(k==='wide'){focusId='';wideMap=v==='world';selectedPlace='';camera=null;drawMap()}
  if(k==='place')focusArea(v)
@@ -1956,3 +2044,5 @@ el('#load').onclick=()=>{
  file.click()
 }
 
+
+tryResume()
