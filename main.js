@@ -91,7 +91,7 @@ async function call(path,body){
    if(!result.ok){
      if(result.status===401){if(path==='/resume')await forgetDevice();if(ticket){ticket='';location.reload()}}
      const problem=await result.json().catch(()=>({}))
-     throw Error(problem.message||'服务暂时不可用，请稍后重试')
+     throw Object.assign(Error(problem.message||'服务暂时不可用，请稍后重试'),{status:result.status})
    }
    if(path.includes('/photos/')||path.includes('/thumbs/')){
      const bytes=new Uint8Array(await result.arrayBuffer())
@@ -144,11 +144,38 @@ async function start(mode,remembered=null){
    const directory=snap.members
    if(!Array.isArray(directory.core)||directory.core.length>8||directory.core.some(p=>typeof p!=='string'||!/^[\p{L}0-9_-]{1,30}$/u.test(p))||![directory.aliases,directory.partners].every(a=>a&&typeof a==='object'&&Object.values(a).every(t=>typeof t==='string')))throw Error('成员资料格式错误')
    const syncService={
-     write:async(id,record,picture={})=>{
+     write:async(id,record)=>{
        const expected=snap.versions[id]||0
        const action=record===null?'delete':expected?(snap.records.some(r=>r.id===id)?'edit':'restore'):'add'
-       const fresh=await call('/update',{operation:crypto.randomUUID(),id,action,record,expected,...picture})
+       const fresh=await call('/update',{operation:crypto.randomUUID(),id,action,record,expected})
        replaceState(fresh)
+     },
+     // Only photo additions can be replayed safely. Keep one operation ID per file
+     // and reuse the server record as-is. The SCF computes and appends its digest.
+     appendPhoto:async(id,hash,picture)=>{
+       const operation=crypto.randomUUID()
+       for(let attempt=0;attempt<4;attempt++){
+         const record=snap.records.find(r=>r.id===id)
+         if(!record)throw Error('这场聚会已被删除，已停止上传')
+         if(record.photos.includes(hash))return
+         if(record.photos.length>=60)throw Error('这场聚会已满 60 张，已停止上传')
+         try{
+           const result=await call('/update',{operation,id,action:'edit',expected:snap.versions[id],record,...picture})
+           replaceState(result)
+           if(!snap.records.find(r=>r.id===id)?.photos.includes(hash))throw Error('照片已被移除，未再次添加')
+           return
+         }catch(err){
+           // A racing GitHub media creation can also report a not-yet-visible file.
+           if(err.status!==409&&!(err.status===404&&err.message==='找不到照片'&&attempt===0))throw err
+           if(attempt>0)await new Promise(resolve=>setTimeout(resolve,120*attempt+Math.random()*180))
+           replaceState(await call('/records'))
+           const latest=snap.records.find(r=>r.id===id)
+           if(!latest)throw Error('这场聚会已被删除，已停止上传')
+           if(latest.photos.includes(hash))return
+           if(latest.photos.length>=60)throw Error('这场聚会已满 60 张，已停止上传')
+         }
+       }
+       throw Error('同时上传的人较多，已同步最新照片，请重试剩余照片')
      },
      photo:(id,small)=>call((small?'/thumbs/':'/photos/')+id)
    }
@@ -1504,9 +1531,9 @@ const meetings=()=>all.filter(used).sort(newest)
 const matched=()=>meetings().filter(r=>((page==='feed'&&!back)||inStats(r))&&(!f.only||f.only.includes(r.id))&&matches(r,f))
 const get=id=>all.find(r=>r.id===id)
 const years=()=>uniq(meetings().filter(inStats).map(r=>r.start.slice(0,4))).sort().reverse()
-const roster=()=>uniq([...core,...all.flatMap(r=>r.people)]).sort(order)
-const citiesList=()=>rank(meetings(),r=>r.cities).map(([k])=>k)
-const tagsList=()=>rank(meetings(),r=>r.tags).map(([t])=>t)
+
+
+
 function toast(msg){clearTimeout(noticeTimer);$('#notification').textContent=msg;$('#notification').hidden=false;noticeTimer=setTimeout(()=>$('#notification').hidden=true,3000)}
 function goTop(){window.scrollTo(0,0)}
 function mutate(id,next){return saveCloud(id,next)}
@@ -1545,9 +1572,9 @@ function filterDialog(k){
  draft=clone(f);draft.field=k
  let body=''
  if(k==='year')body=choices(['',...years()],[f.year],'choose',x=>x?x+' 年':'全部年份')
- if(k==='people')body=`<div class="switch" id="exact">${btn('exact','包含所选',!f.exact?'active':'','no')}${btn('exact','仅所选成员',f.exact?'active':'','yes')}</div><h4>原群成员</h4>`+choices(core,f.people,'choose')+'<h4>其他参与人</h4>'+choices(roster().slice(core.length),f.people,'choose')+'<p class="muted">多选时查找共同出席的聚会。已确认的家属按“一家”等表述计入出席。</p>'
+ if(k==='people')body=`<div class="switch" id="exact">${btn('exact','包含所选',!f.exact?'active':'','no')}${btn('exact','仅所选成员',f.exact?'active':'','yes')}</div><h4>原群成员</h4>`+choices(core,f.people,'choose')+'<h4>更多</h4>'+choices(morePeople(),f.people,'choose')+'<p class="muted">多选时查找共同出席的聚会。已确认的家属按“一家”等表述计入出席。</p>'
  if(k==='cities')body=choices(citiesList(),f.cities,'choose')+'<p class="muted">勾选多个地点时，符合任意一个即显示。境外按国家归类。</p>'
- if(k==='tags')body='<p class="muted">多选时查找同时包含所选活动的聚会。</p>'+choices(rank(meetings(),r=>r.tags).map(([k])=>k),f.tags,'choose')
+ if(k==='tags')body='<p class="muted">多选时查找同时包含所选活动的聚会。</p>'+choices(tagsList(),f.tags,'choose')
  if(k==='more')body=`<div class="half">${field('from','开始日期',f.from,'date')}${field('to','结束日期',f.to,'date')}</div><h4>参与人数</h4>`+choices(['','1','2','3','4','5','6','7','8+','?'],[f.size],'size',v=>v==='?'?'未列名单':v?v+' 人':'全部')+'<h4>类型</h4>'+choices(['','meet','apple','story'],[f.kind],'kind',v=>kinds[v]||'全部')
  modal(({year:'年份',cities:'地点',people:'成员',tags:'活动标签',more:'更多筛选'})[k],body,secondary('resetfilter','重置')+primary('apply','确定'))
 }
@@ -1583,7 +1610,38 @@ function editForm(r=null){
  editing=r?clone(r):{id:'',start:today(),end:today(),kind:'meet',people:[],locations:[],cities:[],tags:[],note:'',raw:'',missing:[],extra:'',count:null}
  drawForm()
 }
-const quickActivities=()=>uniq([...tagsList(),'🏀','🍺','🖥','🀄','🎤','🎮','🍏','🎱','🎓','🎂']).slice(0,10)
+// Recompute on opening a form/filter. Count each value once per saved event.
+const frequent=values=>rank(meetings().filter(inStats),values).map(([key])=>key)
+const morePeople=()=>frequent(r=>r.people).filter(p=>!core.includes(p))
+const citiesList=()=>frequent(r=>r.cities)
+const tagsList=()=>frequent(r=>r.tags)
+const quickPlaces=()=>frequent(r=>r.locations.map(p=>p.name)).slice(0,5)
+const quickActivities=()=>tagsList().slice(0,10)
+function showPeople(expand){
+ const box=$('#otherPeople'),button=sheet.querySelector('[data-a="others"]')
+ if(!box||!button)return
+ box.hidden=!expand
+ button.textContent=expand?'收起':'＋ 更多'
+ button.setAttribute('aria-expanded',String(expand))
+ button.setAttribute('aria-controls','otherPeople')
+}
+function hintPeople(){
+ const input=$('#others')
+ if(!input)return
+ const selected=new Set(split(input.value).map(canonicalPerson))
+ sheet.querySelectorAll('[data-a="guest"]').forEach(button=>{
+  const active=selected.has(button.dataset.v)
+  button.classList.toggle('on',active)
+  button.setAttribute('aria-pressed',String(active))
+ })
+}
+function togglePerson(name){
+ const input=$('#others')
+ const parts=split(input.value)
+ const exists=parts.some(p=>canonicalPerson(p)===name)
+ input.value=(exists?parts.filter(p=>canonicalPerson(p)!==name):[...parts,name]).join(' ')
+ hintPeople()
+}
 function drawForm(){
  const r=editing
  const other=r.people.filter(p=>!core.includes(p)).join(' ')
@@ -1593,11 +1651,11 @@ function drawForm(){
  `<div class="entry">
  ${!r.id?`<div class="parser"><input id="pasted" aria-label="粘贴一行" placeholder="也可以粘贴原文识别">${btn('parse',icon('clipboard-paste',16)+'识别','textbtn')}</div>`:''}
  <div class="half">${field('start','日期',r.start,'date')}${field('end','结束日期',r.end,'date')}</div>
- <h4>人物 ${core.length?btn('others',other?'编辑其他成员':'＋ 其他人','textbtn'):''}</h4>${core.length?choices(core,r.people,'person'):''}
- <div id="otherPeople" ${alwaysShowOthers?'':'hidden'}>${field('others',core.length?'其他参与人':'参与人',other,'text','缩写用空格隔开')}${choices(roster().slice(core.length),r.people,'guest')}</div>
+ <h4>人物 ${core.length?btn('others','＋ 更多','textbtn'):''}</h4>${core.length?choices(core,r.people,'person'):''}
+ <div id="otherPeople" ${alwaysShowOthers?'':'hidden'}><label class="field"><input type="text" id="others" aria-label="更多人物" placeholder="输入姓名，多个用空格隔开" value="${esc(other)}" autocomplete="off" autocapitalize="none" spellcheck="false"></label>${choices(morePeople(),r.people,'guest')}</div>
  ${field('otherCity','地点',r.locations.map(p=>p.name).join('、'),'text','城市或国家，多地用顿号隔开')}
  <div id="placeHint" class="muted"></div>
- ${choices(citiesList().filter(mapped).slice(0,5),[],'placePick')}
+ ${choices(quickPlaces(),[],'placePick')}
  <label class="field">活动<input type="text" id="activity" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="输入 emoji，或点下方快捷添加" value="${esc(initialActivities.join(''))}"></label>
  <div class="activity-quick">${choices(quickActivities(),initialActivities,'tagPick')}</div>
  <label class="field">备注<textarea id="note" rows="1" maxlength="1600" placeholder="选填">${esc(r.note)}</textarea></label>
@@ -1605,6 +1663,8 @@ function drawForm(){
  </div>`,secondary('close','取消')+primary('commit','保存记录'))
  const header=sheet.querySelector('.sheethead')
  header.insertBefore(sheet.querySelector('.major-control'),header.lastElementChild)
+ showPeople(!!alwaysShowOthers)
+ hintPeople()
  hintPlaces()
  hintActivities()
 }
@@ -1925,7 +1985,7 @@ new MutationObserver(changes=>{
  if(lazyThumb)for(const c of changes)for(const node of c.removedNodes)if(node.querySelectorAll)for(const img of node.querySelectorAll('img[data-thumb]'))lazyThumb.unobserve(img)
 }).observe(document.body,{subtree:true,childList:true})
 function pickPhotos(id){
- if(workingPhoto)return
+ if(busy||workingPhoto)return toast('正在同步，请稍候')
  const picker=document.createElement('input')
  picker.type='file';picker.multiple=true;picker.accept='image/*';picker.hidden=true
  document.body.append(picker)
@@ -1933,6 +1993,7 @@ function pickPhotos(id){
  picker.onchange=async()=>{
   const files=Array.from(picker.files);picker.remove()
   if(!files.length)return
+  if(busy||workingPhoto)return toast('正在同步，请稍候')
   if((get(id)?.photos?.length||0)+files.length>60)return toast('每场最多 60 张照片，请少选几张')
   workingPhoto=true
   let done=0
@@ -1945,12 +2006,12 @@ function pickPhotos(id){
     const picture=await resizePhoto(file)
     const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',Uint8Array.from(atob(picture.image),c=>c.charCodeAt(0)))),x=>x.toString(16).padStart(2,'0')).join('')
     if(!current.photos?.includes(hash)){
-     await remotePhotos.write(id,current,picture);render()
+     await remotePhotos.appendPhoto(id,hash,picture);render()
     }
     done++;detail(get(id))
    }
    toast('已处理 '+done+' 张，相同照片只保留一份')
-  }catch(e){if(get(id))detail(get(id));toast('已完成 '+done+' 张。'+e.message)}
+  }catch(e){render();if(get(id))detail(get(id));else close();toast('已完成 '+done+' 张。'+e.message)}
   finally{workingPhoto=false}
  }
  picker.click()
@@ -2045,8 +2106,8 @@ function handle(b){
   if(!valid(temp.start)||!valid(temp.end))throw Error('日期无效')
   editing={...temp,id:''};drawForm();toast('请核对日期、人物、地点和活动后再保存')
  }
- if(k==='others'){const panel=$('#otherPeople');panel.hidden=!panel.hidden;if(!panel.hidden)$('#others').focus()}
- if(k==='guest'){const input=$('#others'),people=split(input.value);input.value=(people.includes(v)?people.filter(x=>x!==v):[...people,v]).join(' ');b.classList.toggle('on',!people.includes(v))}
+ if(k==='others')showPeople($('#otherPeople').hidden)
+ if(k==='guest')togglePerson(v)
  if(k==='placePick'){const input=$('#otherCity');const a=locationList(input.value).map(p=>p.name);input.value=(a.includes(v)?a.filter(x=>x!==v):[...a,v]).join('、');hintPlaces()}
  if(k==='person')b.classList.toggle('on')
  if(k==='tagPick')toggleActivity(v)
@@ -2086,12 +2147,13 @@ document.addEventListener('keydown',ev=>{
 document.addEventListener('input',ev=>{
  const t=ev.target
  if(t.id==='otherCity')hintPlaces()
+ if(t.id==='others'&&!ev.isComposing)hintPeople()
  if(t.id==='activity'&&!ev.isComposing)setActivity(t.value)
  if(t.id==='note'||t.id==='major')hintActivities()
  if(t.id==='q'&&!ev.isComposing){f.q=t.value;resetFrame();const rr=matched();$('#summary').innerHTML=summary(rr);$('#filters').innerHTML=filters();$('#content').innerHTML=content(rr)}
  if(t.id==='frame'){clearInterval(timer);timer=null;frame=+t.value;updateMap()}
 })
-document.addEventListener('compositionend',ev=>{if(['activity','q'].includes(ev.target.id))ev.target.dispatchEvent(new Event('input',{bubbles:true}))})
+document.addEventListener('compositionend',ev=>{if(['activity','others','q'].includes(ev.target.id))ev.target.dispatchEvent(new Event('input',{bubbles:true}))})
 document.addEventListener('change',ev=>{
  const t=ev.target
  if(t.id==='activity')setActivity(t.value,true)
