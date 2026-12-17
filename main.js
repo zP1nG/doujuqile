@@ -2195,9 +2195,9 @@ function flushLinks(){
   }
  }
 }
-function download(fn,priority){
+function download(fn){
  return new Promise((resolve,reject)=>{
-  downloads[priority?'unshift':'push']({fn,resolve,reject})
+  downloads.push({fn,resolve,reject})
   drain()
  })
 }
@@ -2228,19 +2228,19 @@ async function directImage(url,id,small){
   return value
  }finally{clearTimeout(timer)}
 }
-function loadPicture(id,thumb,preload=false){
+function loadPicture(id,thumb,forViewer=false){
  const cache=thumb?thumbCache:fullCache
  const old=cache.get(id)
  if(old){cache.delete(id);cache.set(id,old);return old}
  const item=requestLink(id,thumb).then(url=>download(async()=>{
   if(!ticket||leaving)throw Error()
-  if(thumb&&!document.querySelector('img[data-thumb="'+id+'"]'))throw Error()
+  if(thumb&&!forViewer&&!document.querySelector('img[data-thumb="'+id+'"]'))throw Error()
   let b64
   if(url)try{b64=await directImage(url,id,thumb)}catch{}
   if(!b64)b64=await remotePhotos.photo(id,thumb)
   if(!jpeg(b64)||leaving)throw Error('照片不可用')
   return 'data:image/jpeg;base64,'+b64
- },!thumb&&!preload)).catch(e=>{if(cache.get(id)===item)cache.delete(id);throw e})
+ })).catch(e=>{if(cache.get(id)===item)cache.delete(id);throw e})
  cache.set(id,item)
  if(cache.size>(thumb?180:7))cache.delete(cache.keys().next().value)
  return item
@@ -2278,17 +2278,30 @@ async function openPhoto(id,pos,wallIndex=null){
   <div class="viewBottom">${total>1?iBtn('prevphoto','chevron-left','上一张'):''}<a hidden download="${esc(r.start)}-${i+1}.jpg" class="save-image" aria-label="保存照片">${icon('download',19)}保存</a>${total>1?iBtn('nextphoto','chevron-right','下一张'):''}</div>`
  box.hidden=false;document.body.classList.add('locked');app.inert=true
  const img=box.querySelector('img'),msg=box.querySelector('.stage span'),save=box.querySelector('a')
+ const preview=thumbCache.get(hash)||loadPicture(hash,true,true)
+ let shown=false
+ preview.then(url=>{
+  if(viewer!==here||shown||msg.classList.contains('picture-retry'))return
+  img.src=url;img.classList.add('previewing')
+  msg.classList.add('picture-progress')
+ }).catch(()=>{})
  try{
   const data=await loadPicture(hash,false)
   if(viewer!==here)return
-  img.src=data;msg.hidden=true;save.href=data;save.hidden=false
-  if(total>1&&!navigator.connection?.saveData){
-   const follow=wallMode?gallery[(at+1)%total]?.hash:r.photos[(i+1)%n]
-   if(follow)setTimeout(()=>{if(viewer===here)loadPicture(follow,false,true).catch(()=>{})},300)
-  }
- }catch{msg.textContent='大图未能加载，点此重试';msg.onclick=()=>openPhoto(id,i,wallIndex)}
+  const full=new Image()
+  full.src=data
+  await full.decode()
+  if(viewer!==here)return
+  shown=true
+  img.src=data;img.classList.remove('previewing');msg.hidden=true;save.href=data;save.hidden=false
+ }catch{
+  if(viewer!==here)return
+  msg.classList.remove('picture-progress')
+  msg.classList.add('picture-retry')
+  msg.textContent='大图未能加载，点此重试'
+  msg.onclick=()=>openPhoto(id,i,wallIndex)
+ }
 }
-
 
 async function resizePhoto(file){
  const url=URL.createObjectURL(file),img=new Image()
@@ -2667,11 +2680,36 @@ async function openVersions(){
 }
 function setupSync(){
  const now=()=>Date.now()
- let pull=null
- function cancelPull(){
+ const ring=document.createElement('div')
+ ring.id='refresh-reveal'
+ ring.setAttribute('aria-hidden','true')
+ ring.innerHTML='<i></i>'
+ app.before(ring)
+ const threshold=82,hold=58
+ let pull=null,pinned=false,returnTimer=0
+ function offset(y){
+  const shift='translate3d(0,'+y+'px,0)'
+  app.style.setProperty('--pull-shift',shift)
+  ring.style.transform='translate3d(0,'+(y-hold)/2+'px,0)'
+  ring.style.opacity=String(Math.min(1,y/hold))
+  ring.firstChild.style.transform='rotate('+Math.min(310,y*310/hold)+'deg)'
+ }
+ function settle(){
   pull=null
-  document.body.style.removeProperty('--pull')
-  document.body.classList.remove('pulling')
+  pinned=false
+  document.body.classList.remove('drag-refresh','hold-refresh')
+  document.body.classList.add('return-refresh')
+  offset(0)
+  clearTimeout(returnTimer)
+  returnTimer=setTimeout(()=>{
+   document.body.classList.remove('return-refresh')
+   app.style.removeProperty('--pull-shift')
+   returnTimer=0
+  },265)
+ }
+ function cancelPull(){
+  if(pull?.drag)settle()
+  pull=null
  }
  document.addEventListener('visibilitychange',()=>{
   if(document.hidden){lastHidden=now();cancelPull();clearTimeout(checkTimer);return}
@@ -2682,27 +2720,40 @@ function setupSync(){
   lastAction=now()
  },{passive:true,capture:true})
  document.addEventListener('touchstart',e=>{
-  if(e.touches.length!==1||scrollY>0||!safeToSync()||e.target.closest('header,nav,.viewport,.pair-matrix,.scrolltable,.wall-jump,.stage,input,textarea,select'))return cancelPull()
-  const t=e.touches[0];pull={x:t.clientX,y:t.clientY,distance:0}
+  if(pinned||syncing||returnTimer||e.touches.length!==1||scrollY>0||!safeToSync()||e.target.closest('nav,.viewport,.pair-matrix,.scrolltable,.wall-jump,.stage,input,textarea,select'))return cancelPull()
+  const t=e.touches[0]
+  pull={x:t.clientX,y:t.clientY,distance:0,id:t.identifier,drag:false}
  },{passive:true})
  document.addEventListener('touchmove',e=>{
   if(!pull)return
-  if(e.touches.length!==1||scrollY>0||!safeToSync())return cancelPull()
-  const dx=e.touches[0].clientX-pull.x,dy=e.touches[0].clientY-pull.y
-  if(dy<0||Math.abs(dx)>Math.max(8,dy))return cancelPull()
-  if(dy<6)return
+  const t=e.touches[0]
+  if(e.touches.length!==1||t.identifier!==pull.id||scrollY>0||!safeToSync()||syncing)return cancelPull()
+  const dx=Math.abs(t.clientX-pull.x),dy=t.clientY-pull.y
+  if(!pull.drag){
+   if(dy<0||dx>Math.max(8,dy))return cancelPull()
+   if(dy<5)return
+   pull.drag=true
+   document.body.classList.add('drag-refresh')
+  }
   if(e.cancelable)e.preventDefault()
-  pull.distance=dy
-  document.body.classList.add('pulling')
-  document.body.style.setProperty('--pull',String(Math.min(1,dy/72)))
+  pull.distance=Math.max(0,dy)
+  const extra=Math.max(0,dy-threshold)
+  offset(Math.min(pull.distance,threshold)*hold/threshold+44*extra/(extra+94))
  },{passive:false})
- document.addEventListener('touchcancel',cancelPull)
- document.addEventListener('touchend',()=>{
-  const ok=pull?.distance>=72;cancelPull()
-  if(ok)refreshCloud()
+ document.addEventListener('touchcancel',cancelPull,{passive:true})
+ document.addEventListener('touchend',async e=>{
+  if(!pull?.drag)return cancelPull()
+  const t=e.changedTouches?.[0]
+  const distance=t?t.clientY-pull.y:pull.distance
+  if(distance<threshold||e.touches.length||(t&&t.identifier!==pull.id)||scrollY>0||syncing||!safeToSync())return cancelPull()
+  pull=null
+  pinned=true
+  document.body.classList.remove('drag-refresh')
+  document.body.classList.add('hold-refresh')
+  offset(hold)
+  try{await refreshCloud()}finally{settle()}
  },{passive:true})
 }
-
 
 function drawMap(){
  const target=$('#content')

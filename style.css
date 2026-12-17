@@ -344,14 +344,19 @@ footer button:hover,footer button:focus-visible{color:var(--green)}
 .release li+li{margin-top:10px}
 .release li::marker{color:#11805c}
 
-html{overscroll-behavior-y:contain}
-[data-a=refresh] svg{transition:transform .14s}
-.is-syncing svg{animation:spin .85s linear infinite}
-.pulling [data-a=refresh]{color:var(--green)}
-.pulling [data-a=refresh] svg{transform:translateY(calc(var(--pull) * 8px)) rotate(calc(var(--pull) * 320deg))}
-@keyframes spin{to{transform:rotate(360deg)}}
+html,body{overscroll-behavior-y:contain}
+#refresh-reveal{position:fixed;top:env(safe-area-inset-top,0px);inset-inline:0;height:58px;display:grid;place-items:center;opacity:0;pointer-events:none;transform:translate3d(0,-29px,0)}
+#refresh-reveal i{width:23px;height:23px;border:2.5px solid #cfdfd8;border-top-color:var(--green);border-right-color:var(--green);border-radius:50%}
+:is(.drag-refresh,.hold-refresh,.return-refresh) #app>:is(header,main){transform:var(--pull-shift,translate3d(0,0,0));will-change:transform}
+:is(.hold-refresh,.return-refresh) #app>:is(header,main),:is(.hold-refresh,.return-refresh) #refresh-reveal{transition:transform .24s cubic-bezier(.2,.75,.25,1),opacity .2s ease-out}
+:is(.drag-refresh,.hold-refresh,.return-refresh) .wall-jump{visibility:hidden}
+[data-a=refresh] svg{display:block;transform-origin:50% 50%;transform-box:view-box}
+.is-syncing svg,.hold-refresh #refresh-reveal i{will-change:transform;animation:sync-turn .86s linear infinite}
+.hold-refresh #refresh-reveal i{animation-name:sync-ring}
+@keyframes sync-turn{from{transform:rotate(0)}to{transform:rotate(360deg)}}
+@keyframes sync-ring{from{transform:rotate(310deg)}to{transform:rotate(670deg)}}
 @media(max-width:380px){.tools .iconbtn{width:34px}.brand{gap:4px}}
-@media(prefers-reduced-motion:reduce){.is-syncing svg{animation:none;opacity:.45}}
+@media(prefers-reduced-motion:reduce){.is-syncing svg,.hold-refresh #refresh-reveal i{animation:none;opacity:.6}body #app>:is(header,main),body #refresh-reveal{transition:none!important}}
 .wall-nav,.event-actions,#wall-tools,.wall-caption button,#photoViewer .save-image{display:flex;align-items:center}
 .wall-nav{justify-content:space-between;gap:8px;margin:5px 0 13px}
 .wall-nav .switch{margin:0;width:158px;padding:3px}
@@ -378,3 +383,8 @@ html{overscroll-behavior-y:contain}
 #photoViewer .stage img{-webkit-touch-callout:default}
 @media(max-width:360px){.wall-nav .switch{width:130px}#wall-tools{gap:5px}}
 @media(min-width:761px){.wall-nav{margin-top:0}.wall-jump{right:max(8px,calc((100vw - 1160px)/2))}}
+
+.stage .previewing{opacity:.96}
+.stage .picture-progress,.stage .picture-retry{position:absolute;bottom:12px;background:#101915c9;color:white;padding:8px 14px;border-radius:22px;font-size:13px}
+.stage .picture-progress{font-size:0;width:22px;height:22px;padding:0;border:2px solid #ffffff66;border-top-color:white;animation:sync-turn .86s linear infinite;pointer-events:none}
+@media(prefers-reduced-motion:reduce){.stage .picture-progress{animation:none}}
