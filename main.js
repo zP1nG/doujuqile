@@ -87,7 +87,7 @@ async function call(path,body){
  const ctl=new AbortController()
  const t=setTimeout(()=>ctl.abort(),38000)
  try{
-   const result=await fetch(endpoint+path,{headers,method:body?'POST':'GET',body:body?JSON.stringify(body):undefined,credentials:'omit',cache:'no-store',redirect:'error',signal:ctl.signal})
+   const result=await fetch(endpoint+path+(['/login','/resume','/update'].includes(path)?'?lite=1&covers=1':''),{headers,method:body?'POST':'GET',body:body?JSON.stringify(body):undefined,credentials:'omit',cache:'no-store',redirect:'error',signal:ctl.signal})
    if(!result.ok){
      if(result.status===401){if(path==='/resume')await forgetDevice();if(ticket){ticket='';location.reload()}}
      const problem=await result.json().catch(()=>({}))
@@ -141,8 +141,81 @@ async function start(mode,remembered=null){
     setTimeout(refreshSession,snap.lifetime-900000)
     window.addEventListener('pageshow',e=>{if(e.persisted||Date.now()>=deadline)end()})
     document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&Date.now()>=deadline)end()})
-   explanation.textContent='正在加载地图和记录…'
-   const geo=await fetch('./geo.json').then(r=>r.json())
+   explanation.textContent='正在加载记录…'
+   const geo={local:{},abroad:{},centers:{},...{"cn":{"北京":true,"天津":true,"石家庄":true,"唐山":true,"秦皇岛":true,"邯郸":true,"邢台":true,"保定":true,"张家口":true,"承德":true,"沧州":true,"廊坊":true,"衡水":true,"太原":true,"大同":true,"阳泉":true,"长治":true,"晋城":true,"朔州":true,"晋中":true,"运城":true,"忻州":true,"临汾":true,"吕梁":true,"呼和浩特":true,"包头":true,"乌海":true,"赤峰":true,"通辽":true,"鄂尔多斯":true,"呼伦贝尔":true,"巴彦淖尔":true,"乌兰察布":true,"兴安盟":true,"锡林郭勒盟":true,"阿拉善盟":true,"沈阳":true,"大连":true,"鞍山":true,"抚顺":true,"本溪":true,"丹东":true,"锦州":true,"营口":true,"阜新":true,"辽阳":true,"盘锦":true,"铁岭":true,"朝阳":true,"葫芦岛":true,"长春":true,"吉林":true,"四平":true,"辽源":true,"通化":true,"白山":true,"松原":true,"白城":true,"延边朝鲜族自治州":true,"哈尔滨":true,"齐齐哈尔":true,"鸡西":true,"鹤岗":true,"双鸭山":true,"大庆":true,"伊春":true,"佳木斯":true,"七台河":true,"牡丹江":true,"黑河":true,"绥化":true,"大兴安岭":true,"上海":true,"南京":true,"无锡":true,"徐州":true,"常州":true,"苏州":true,"南通":true,"连云港":true,"淮安":true,"盐城":true,"扬州":true,"镇江":true,"泰州":true,"宿迁":true,"杭州":true,"宁波":true,"温州":true,"嘉兴":true,"湖州":true,"绍兴":true,"金华":true,"衢州":true,"舟山":true,"台州":true,"丽水":true,"合肥":true,"芜湖":true,"蚌埠":true,"淮南":true,"马鞍山":true,"淮北":true,"铜陵":true,"安庆":true,"黄山":true,"滁州":true,"阜阳":true,"宿州":true,"六安":true,"亳州":true,"池州":true,"宣城":true,"福州":true,"厦门":true,"莆田":true,"三明":true,"泉州":true,"漳州":true,"南平":true,"龙岩":true,"宁德":true,"南昌":true,"景德镇":true,"萍乡":true,"九江":true,"新余":true,"鹰潭":true,"赣州":true,"吉安":true,"宜春":true,"抚州":true,"上饶":true,"济南":true,"青岛":true,"淄博":true,"枣庄":true,"东营":true,"烟台":true,"潍坊":true,"济宁":true,"泰安":true,"威海":true,"日照":true,"临沂":true,"德州":true,"聊城":true,"滨州":true,"菏泽":true,"郑州":true,"开封":true,"洛阳":true,"平顶山":true,"安阳":true,"鹤壁":true,"新乡":true,"焦作":true,"濮阳":true,"许昌":true,"漯河":true,"三门峡":true,"南阳":true,"商丘":true,"信阳":true,"周口":true,"驻马店":true,"济源":true,"武汉":true,"黄石":true,"十堰":true,"宜昌":true,"襄阳":true,"鄂州":true,"荆门":true,"孝感":true,"荆州":true,"黄冈":true,"咸宁":true,"随州":true,"恩施土家族苗族自治州":true,"仙桃":true,"潜江":true,"天门":true,"神农架林":true,"长沙":true,"株洲":true,"湘潭":true,"衡阳":true,"邵阳":true,"岳阳":true,"常德":true,"张家界":true,"益阳":true,"郴州":true,"永州":true,"怀化":true,"娄底":true,"湘西土家族苗族自治州":true,"广州":true,"韶关":true,"深圳":true,"珠海":true,"汕头":true,"佛山":true,"江门":true,"湛江":true,"茂名":true,"肇庆":true,"惠州":true,"梅州":true,"汕尾":true,"河源":true,"阳江":true,"清远":true,"东莞":true,"中山":true,"潮州":true,"揭阳":true,"云浮":true,"南宁":true,"柳州":true,"桂林":true,"梧州":true,"北海":true,"防城港":true,"钦州":true,"贵港":true,"玉林":true,"百色":true,"贺州":true,"河池":true,"来宾":true,"崇左":true,"海口":true,"三亚":true,"三沙":true,"儋州":true,"五指山":true,"琼海":true,"文昌":true,"万宁":true,"东方":true,"定安":true,"屯昌":true,"澄迈":true,"临高":true,"白沙黎族自治":true,"昌江黎族自治":true,"乐东黎族自治":true,"陵水黎族自治":true,"保亭黎族苗族自治":true,"琼中黎族苗族自治":true,"重庆":true,"成都":true,"自贡":true,"攀枝花":true,"泸州":true,"德阳":true,"绵阳":true,"广元":true,"遂宁":true,"内江":true,"乐山":true,"南充":true,"眉山":true,"宜宾":true,"广安":true,"达州":true,"雅安":true,"巴中":true,"资阳":true,"阿坝藏族羌族自治州":true,"甘孜藏族自治州":true,"凉山彝族自治州":true,"贵阳":true,"六盘水":true,"遵义":true,"安顺":true,"毕节":true,"铜仁":true,"黔西南布依族苗族自治州":true,"黔东南苗族侗族自治州":true,"黔南布依族苗族自治州":true,"昆明":true,"曲靖":true,"玉溪":true,"保山":true,"昭通":true,"丽江":true,"普洱":true,"临沧":true,"楚雄彝族自治州":true,"红河哈尼族彝族自治州":true,"文山壮族苗族自治州":true,"西双版纳傣族自治州":true,"大理白族自治州":true,"德宏傣族景颇族自治州":true,"怒江傈僳族自治州":true,"迪庆藏族自治州":true,"拉萨":true,"日喀则":true,"昌都":true,"林芝":true,"山南":true,"那曲":true,"阿里":true,"西安":true,"铜川":true,"宝鸡":true,"咸阳":true,"渭南":true,"延安":true,"汉中":true,"榆林":true,"安康":true,"商洛":true,"兰州":true,"嘉峪关":true,"金昌":true,"白银":true,"天水":true,"武威":true,"张掖":true,"平凉":true,"酒泉":true,"庆阳":true,"定西":true,"陇南":true,"临夏回族自治州":true,"甘南藏族自治州":true,"西宁":true,"海东":true,"海北藏族自治州":true,"黄南藏族自治州":true,"海南藏族自治州":true,"果洛藏族自治州":true,"玉树藏族自治州":true,"海西蒙古族藏族自治州":true,"银川":true,"石嘴山":true,"吴忠":true,"固原":true,"中卫":true,"乌鲁木齐":true,"克拉玛依":true,"吐鲁番":true,"哈密":true,"昌吉回族自治州":true,"博尔塔拉蒙古自治州":true,"巴音郭楞蒙古自治州":true,"阿克苏":true,"克孜勒苏柯尔克孜自治州":true,"喀什":true,"和田":true,"伊犁哈萨克自治州":true,"塔城":true,"阿勒泰":true,"石河子":true,"阿拉尔":true,"图木舒克":true,"五家渠":true,"北屯":true,"铁门关":true,"双河":true,"可克达拉":true,"昆玉":true,"胡杨河":true,"台湾":true,"香港":true,"澳门":true,"_islands":true},"world":{"津巴布韦":true,"赞比亚":true,"也门":true,"越南":true,"委内瑞拉":true,"梵蒂冈":true,"瓦努阿图":true,"乌兹别克斯坦":true,"乌拉圭":true,"密克罗尼西亚":true,"马绍尔群岛":true,"北马里亚纳群岛":true,"美属维尔京群岛":true,"关岛":true,"美属萨摩亚":true,"波多黎各":true,"美国":true,"南乔治亚和南桑威奇群岛":true,"英属印度洋领地":true,"圣赫勒拿":true,"皮特凯恩群岛":true,"安圭拉":true,"福克兰群岛":true,"开曼群岛":true,"百慕大":true,"英属维尔京群岛":true,"特克斯和凯科斯群岛":true,"蒙特塞拉特":true,"泽西岛":true,"根西岛":true,"马恩岛":true,"英国":true,"阿联酋":true,"乌克兰":true,"乌干达":true,"土库曼斯坦":true,"土耳其":true,"突尼斯":true,"特立尼达和多巴哥":true,"汤加":true,"多哥":true,"东帝汶":true,"泰国":true,"坦桑尼亚":true,"塔吉克斯坦":true,"叙利亚":true,"瑞士":true,"瑞典":true,"斯威士兰":true,"苏里南":true,"南苏丹":true,"苏丹":true,"斯里兰卡":true,"西班牙":true,"韩国":true,"南非":true,"索马里":true,"Somaliland":true,"所罗门群岛":true,"斯洛伐克":true,"斯洛文尼亚":true,"新加坡":true,"塞拉利昂":true,"塞舌尔":true,"塞尔维亚":true,"塞内加尔":true,"沙特阿拉伯":true,"圣多美和普林西比":true,"圣马力诺":true,"萨摩亚":true,"圣文森特和格林纳丁斯":true,"圣卢西亚":true,"圣基茨和尼维斯":true,"卢旺达":true,"俄罗斯":true,"罗马尼亚":true,"卡塔尔":true,"葡萄牙":true,"波兰":true,"菲律宾":true,"秘鲁":true,"巴拉圭":true,"巴布亚新几内亚":true,"巴拿马":true,"帕劳":true,"巴基斯坦":true,"阿曼":true,"挪威":true,"朝鲜":true,"尼日利亚":true,"尼日尔":true,"尼加拉瓜":true,"新西兰":true,"纽埃":true,"库克群岛":true,"荷兰":true,"阿鲁巴":true,"库拉索":true,"尼泊尔":true,"瑙鲁":true,"纳米比亚":true,"莫桑比克":true,"摩洛哥":true,"西撒哈拉":true,"黑山":true,"蒙古":true,"摩尔多瓦":true,"摩纳哥":true,"墨西哥":true,"毛里求斯":true,"毛里塔尼亚":true,"马耳他":true,"马里":true,"马尔代夫":true,"马来西亚":true,"马拉维":true,"马达加斯加":true,"北马其顿":true,"卢森堡":true,"立陶宛":true,"列支敦士登":true,"利比亚":true,"利比里亚":true,"莱索托":true,"黎巴嫩":true,"拉脱维亚":true,"老挝":true,"吉尔吉斯斯坦":true,"科威特":true,"Kosovo":true,"基里巴斯":true,"肯尼亚":true,"哈萨克斯坦":true,"约旦":true,"日本":true,"牙买加":true,"意大利":true,"以色列":true,"巴勒斯坦领土":true,"爱尔兰":true,"伊拉克":true,"伊朗":true,"印度尼西亚":true,"印度":true,"冰岛":true,"匈牙利":true,"洪都拉斯":true,"海地":true,"圭亚那":true,"几内亚比绍":true,"几内亚":true,"危地马拉":true,"格林纳达":true,"希腊":true,"加纳":true,"德国":true,"格鲁吉亚":true,"冈比亚":true,"加蓬":true,"法国":true,"圣皮埃尔和密克隆群岛":true,"瓦利斯和富图纳":true,"法属圣马丁":true,"圣巴泰勒米":true,"法属波利尼西亚":true,"新喀里多尼亚":true,"法属南部领地":true,"奥兰群岛":true,"芬兰":true,"斐济":true,"埃塞俄比亚":true,"爱沙尼亚":true,"厄立特里亚":true,"赤道几内亚":true,"萨尔瓦多":true,"埃及":true,"厄瓜多尔":true,"多米尼加共和国":true,"多米尼克":true,"吉布提":true,"格陵兰":true,"法罗群岛":true,"丹麦":true,"捷克":true,"N. Cyprus":true,"塞浦路斯":true,"古巴":true,"克罗地亚":true,"科特迪瓦":true,"哥斯达黎加":true,"刚果（金）":true,"刚果（布）":true,"科摩罗":true,"哥伦比亚":true,"智利":true,"乍得":true,"中非共和国":true,"佛得角":true,"加拿大":true,"喀麦隆":true,"柬埔寨":true,"缅甸":true,"布隆迪":true,"布基纳法索":true,"保加利亚":true,"文莱":true,"巴西":true,"博茨瓦纳":true,"波斯尼亚和黑塞哥维那":true,"玻利维亚":true,"不丹":true,"贝宁":true,"伯利兹":true,"比利时":true,"白俄罗斯":true,"巴巴多斯":true,"孟加拉国":true,"巴林":true,"巴哈马":true,"阿塞拜疆":true,"奥地利":true,"澳大利亚":true,"Indian Ocean Ter.":true,"赫德岛和麦克唐纳群岛":true,"诺福克岛":true,"亚美尼亚":true,"阿根廷":true,"安提瓜和巴布达":true,"安哥拉":true,"安道尔":true,"阿尔及利亚":true,"阿尔巴尼亚":true,"阿富汗":true,"Siachen Glacier":true,"荷属圣马丁":true},"resources":{"map":"atlas.json?v=29b2e6a47133d1","places":"locations.json?v=5d3911829e955e"}}}
+   
+const readyGeo=new Set(),loads=new Map()
+function ensureGeo(type){
+ if(readyGeo.has(type))return Promise.resolve()
+ if(!loads.has(type))loads.set(type,loadGeo(type).finally(()=>loads.delete(type)))
+ return loads.get(type)
+}
+async function loadGeo(type){
+ const path=geo.resources[type],url=new URL(path,location.href)
+ const ctl=new AbortController()
+ const timer=setTimeout(()=>ctl.abort(),35000)
+ try{
+  let cache
+  try{cache=await caches.open('juqi-geo-'+location.pathname.replace(/index\.html$/,'').replace(/\//g,'-'))}catch{}
+  const decode=async bytes=>{
+   const digest=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes))
+   const id=Array.from(digest.slice(0,7),n=>n.toString(16).padStart(2,'0')).join('')
+   if(id!==url.searchParams.get('v'))throw Error('地理资源更新中，请稍后再试')
+   return JSON.parse(new TextDecoder().decode(bytes))
+  }
+  let data
+  if(cache)try{
+   const stored=await cache.match(url)
+   if(stored)data=await decode(await stored.arrayBuffer())
+  }catch{}
+  if(!data){
+   const response=await fetch(url,{credentials:'omit',signal:ctl.signal,redirect:'error'})
+   if(!response.ok)throw Error('地理资源暂时不可用')
+   const bytes=await response.arrayBuffer()
+   data=await decode(bytes)
+   if(cache)void (async()=>{
+    await cache.put(url,new Response(bytes,{headers:{'Content-Type':'application/json'}}))
+    for(const key of await cache.keys())if(new URL(key.url).pathname===url.pathname&&key.url!==url.href)await cache.delete(key)
+   })().catch(()=>{})
+  }
+  Object.assign(geo,data)
+  readyGeo.add(type)
+ }finally{clearTimeout(timer)}
+}
+let mapError=false,waitingForMap=false,pendingFocus=null
+function loadMap(){
+ if(waitingForMap)return
+ waitingForMap=true
+ ensureGeo('map').catch(()=>{mapError=true}).finally(()=>{
+  waitingForMap=false
+  if(page!=='map')return
+  drawMap()
+  if(!mapError&&pendingFocus){
+   const [key,id]=pendingFocus
+   pendingFocus=null
+   if(get(id))focusArea(key,id)
+  }
+ })
+}
+function renderMap(rows){
+ if(!rows.length)return empty()
+ if(readyGeo.has('map'))return mapPage(rows)
+ if(!mapError)loadMap()
+ return `<div class="panel blank">${mapError?btn('retryMap','重新加载地图','secondary'):'正在加载地图…'}</div>`
+}
+function warmPlaces(){
+ ensureGeo('places').then(()=>{if($('#otherCity'))hintPlaces()}).catch(()=>{})
+}
+function waitToParse(b){
+ const original=$('#pasted')
+ b.disabled=true
+ ensureGeo('places').then(()=>{
+  if(original===$('#pasted'))handle(b)
+ }).catch(()=>{if(original===$('#pasted'))toast('地点词典加载失败，可重试或手动填写')})
+ .finally(()=>{b.disabled=false})
+}
+
+
    const directory=snap.members
    if(!Array.isArray(directory.core)||directory.core.length>8||directory.core.some(p=>typeof p!=='string'||!/^[\p{L}0-9_-]{1,30}$/u.test(p))||![directory.aliases,directory.partners].every(a=>a&&typeof a==='object'&&Object.values(a).every(t=>typeof t==='string')))throw Error('成员资料格式错误')
    const syncService={
@@ -159,6 +232,7 @@ async function start(mode,remembered=null){
        for(let attempt=0;attempt<4;attempt++){
          const record=snap.records.find(r=>r.id===id)
          if(!record)throw Error('这场聚会已被删除，已停止上传')
+         if(partialAlbum(record))await fillAlbum(id)
          if(record.photos.includes(hash))return
          if(record.photos.length>=60)throw Error('这场聚会已满 60 张，已停止上传')
          try{
@@ -170,7 +244,7 @@ async function start(mode,remembered=null){
            // A racing GitHub media creation can also report a not-yet-visible file.
            if(err.status!==409&&!(err.status===404&&err.message==='找不到照片'&&attempt===0))throw err
            if(attempt>0)await new Promise(resolve=>setTimeout(resolve,120*attempt+Math.random()*180))
-           replaceState(await call('/records'))
+           replaceState(await call('/records?lite=1'))
            const latest=snap.records.find(r=>r.id===id)
            if(!latest)throw Error('这场聚会已被删除，已停止上传')
            if(latest.photos.includes(hash))return
@@ -184,28 +258,20 @@ async function start(mode,remembered=null){
    function replaceState(fresh){
       if(fresh.revision<snap.revision)return
       const checked=readBundle({...fresh,format:'djql-1'})
-      Object.assign(snap,fresh);all=checked.data;log=checked.changes
+      Object.assign(snap,fresh);all=checked.data;log=checked.changes;pruneImages(all)
    }
    let busy=false
-   async function refreshCloud(){
-     if(busy||workingPhoto)return
-     busy=true
-     try{
-       const fresh=await call('/records')
-       replaceState(fresh);close();resetFrame();render();toast('已同步最新记录')
-     }catch(e){toast(e.message)}finally{busy=false}
-   }
    async function saveCloud(id,next){
      if(busy||workingPhoto)return
      busy=true
      toast('正在保存…')
      try{
       await syncService.write(id,next)
-      close();resetFrame();render();toast('已同步')
+      close();resetFrame();redrawAtAnchor();toast('已同步')
      }catch(e){toast(e.message)}
      finally{busy=false}
    }
-   const releases=[{"version":"v1.0","title":"首次发布","date":"2026-12-17","items":["记录一次聚齐，点选人物、地点和 emoji，也可以直接粘贴一行记录。","按时间、人物、地点和活动筛选，点进统计数字就能回看对应的聚会。","在双人记录里自由选择人物，查看同场次数、最近同场日期和距今天数。","在地图上点亮去过的地方，在历史里翻看大事件和历届青苹果。","点开聚会详情就能贴照片。照片自动压缩，多人同时上传也能合并。"]}]
+   const releases=[{"version":"v1.1","title":"照片墙与分享","date":"2026-12-17","items":["优化首页加载速度与浏览流畅度。","新增照片墙，支持按时间、人物、地点和活动筛选。","新增单场聚会分享，支持通过链接直达详情。","支持自动同步与下拉刷新。"]},{"version":"v1.0","title":"首次发布","date":"2026-12-17","items":["记录一次聚齐，点选人物、地点和 emoji，也可以直接粘贴一行记录。","按时间、人物、地点和活动筛选，点进统计数字就能回看对应的聚会。","在双人记录里自由选择人物，查看同场次数、最近同场日期和距今天数。","在地图上点亮去过的地方，在历史里翻看大事件和历届青苹果。","点开聚会详情就能贴照片。照片自动压缩，多人同时上传也能合并。"]}]
 
 function releaseFooter(){
  return `<footer><button type="button" data-a="releaseNotes" aria-haspopup="dialog" title="更新公告">都聚齐了 · ${esc(releases[0].version)}</button></footer>`
@@ -220,7 +286,7 @@ function showReleaseNotes(fromMenu){
 }
 
 
-const icons={"search":"<path d=\"m21 21-4.34-4.34\"/><circle cx=\"11\" cy=\"11\" r=\"8\"/>","ellipsis":"<circle cx=\"12\" cy=\"12\" r=\"1\"/><circle cx=\"19\" cy=\"12\" r=\"1\"/><circle cx=\"5\" cy=\"12\" r=\"1\"/>","chevron-down":"<path d=\"m6 9 6 6 6-6\"/>","chevron-right":"<path d=\"m9 18 6-6-6-6\"/>","chevron-left":"<path d=\"m15 18-6-6 6-6\"/>","plus":"<path d=\"M5 12h14\"/><path d=\"M12 5v14\"/>","x":"<path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/>","check":"<path d=\"M20 6 9 17l-5-5\"/>","calendar-days":"<path d=\"M8 2v4\"/><path d=\"M16 2v4\"/><rect width=\"18\" height=\"18\" x=\"3\" y=\"4\" rx=\"2\"/><path d=\"M3 10h18\"/><path d=\"M8 14h.01\"/><path d=\"M12 14h.01\"/><path d=\"M16 14h.01\"/><path d=\"M8 18h.01\"/><path d=\"M12 18h.01\"/><path d=\"M16 18h.01\"/>","users-round":"<path d=\"M18 21a8 8 0 0 0-16 0\"/><circle cx=\"10\" cy=\"8\" r=\"5\"/><path d=\"M22 20c0-3.37-2-6.5-4-8a5 5 0 0 0-.45-8.3\"/>","map-pin":"<path d=\"M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0\"/><circle cx=\"12\" cy=\"10\" r=\"3\"/>","tag":"<path d=\"M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z\"/><circle cx=\"7.5\" cy=\"7.5\" r=\".5\" fill=\"currentColor\"/>","list-filter":"<path d=\"M2 5h20\"/><path d=\"M6 12h12\"/><path d=\"M9 19h6\"/>","sliders-horizontal":"<path d=\"M10 5H3\"/><path d=\"M12 19H3\"/><path d=\"M14 3v4\"/><path d=\"M16 17v4\"/><path d=\"M21 12h-9\"/><path d=\"M21 19h-5\"/><path d=\"M21 5h-7\"/><path d=\"M8 10v4\"/><path d=\"M8 12H3\"/>","history":"<path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"/><path d=\"M3 3v5h5\"/><path d=\"M12 7v5l4 2\"/>","chart-no-axes-column":"<path d=\"M5 21v-6\"/><path d=\"M12 21V3\"/><path d=\"M19 21V9\"/>","map":"<path d=\"M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z\"/><path d=\"M15 5.764v15\"/><path d=\"M9 3.236v15\"/>","book-open":"<path d=\"M12 7v14\"/><path d=\"M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z\"/>","circle-plus":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M8 12h8\"/><path d=\"M12 8v8\"/>","arrow-up-right":"<path d=\"M7 7h10v10\"/><path d=\"M7 17 17 7\"/>","download":"<path d=\"M12 15V3\"/><path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\"/><path d=\"m7 10 5 5 5-5\"/>","upload":"<path d=\"M12 3v12\"/><path d=\"m17 8-5-5-5 5\"/><path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\"/>","pencil":"<path d=\"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z\"/><path d=\"m15 5 4 4\"/>","trash-2":"<path d=\"M10 11v6\"/><path d=\"M14 11v6\"/><path d=\"M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6\"/><path d=\"M3 6h18\"/><path d=\"M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2\"/>","rotate-ccw":"<path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"/><path d=\"M3 3v5h5\"/>","play":"<path d=\"M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z\"/>","pause":"<rect x=\"14\" y=\"3\" width=\"5\" height=\"18\" rx=\"1\"/><rect x=\"5\" y=\"3\" width=\"5\" height=\"18\" rx=\"1\"/>","info":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 16v-4\"/><path d=\"M12 8h.01\"/>","arrow-down-up":"<path d=\"m3 16 4 4 4-4\"/><path d=\"M7 20V4\"/><path d=\"m21 8-4-4-4 4\"/><path d=\"M17 4v16\"/>","move-right":"<path d=\"M18 8L22 12L18 16\"/><path d=\"M2 12H22\"/>","clock-3":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 6v6h4\"/>","calendar-range":"<rect width=\"18\" height=\"18\" x=\"3\" y=\"4\" rx=\"2\"/><path d=\"M16 2v4\"/><path d=\"M3 10h18\"/><path d=\"M8 2v4\"/><path d=\"M17 14h-6\"/><path d=\"M13 18H7\"/><path d=\"M7 14h.01\"/><path d=\"M17 18h.01\"/>","list":"<path d=\"M3 5h.01\"/><path d=\"M3 12h.01\"/><path d=\"M3 19h.01\"/><path d=\"M8 5h13\"/><path d=\"M8 12h13\"/><path d=\"M8 19h13\"/>","clipboard":"<rect width=\"8\" height=\"4\" x=\"8\" y=\"2\" rx=\"1\" ry=\"1\"/><path d=\"M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2\"/>","copy":"<rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\"/><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"/>","cloud-off":"<path d=\"M10.94 5.274A7 7 0 0 1 15.71 10h1.79a4.5 4.5 0 0 1 4.222 6.057\"/><path d=\"M18.796 18.81A4.5 4.5 0 0 1 17.5 19H9A7 7 0 0 1 5.79 5.78\"/><path d=\"m2 2 20 20\"/>","chart-column":"<path d=\"M3 3v16a2 2 0 0 0 2 2h16\"/><path d=\"M18 17V9\"/><path d=\"M13 17V5\"/><path d=\"M8 17v-3\"/>","table-2":"<path d=\"M9 3H5a2 2 0 0 0-2 2v4m6-6h10a2 2 0 0 1 2 2v4M9 3v18m0 0h10a2 2 0 0 0 2-2V9M9 21H5a2 2 0 0 1-2-2V9m0 0h18\"/>","calendar":"<path d=\"M8 2v4\"/><path d=\"M16 2v4\"/><rect width=\"18\" height=\"18\" x=\"3\" y=\"4\" rx=\"2\"/><path d=\"M3 10h18\"/>","check-check":"<path d=\"M18 6 7 17l-5-5\"/><path d=\"m22 10-7.5 7.5L13 16\"/>","user-round":"<circle cx=\"12\" cy=\"8\" r=\"5\"/><path d=\"M20 21a8 8 0 0 0-16 0\"/>","list-todo":"<path d=\"M13 5h8\"/><path d=\"M13 12h8\"/><path d=\"M13 19h8\"/><path d=\"m3 17 2 2 4-4\"/><rect x=\"3\" y=\"4\" width=\"6\" height=\"6\" rx=\"1\"/>","file-text":"<path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"/><path d=\"M10 9H8\"/><path d=\"M16 13H8\"/><path d=\"M16 17H8\"/>","undo-2":"<path d=\"M9 14 4 9l5-5\"/><path d=\"M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11\"/>","list-ordered":"<path d=\"M11 5h10\"/><path d=\"M11 12h10\"/><path d=\"M11 19h10\"/><path d=\"M4 4h1v5\"/><path d=\"M4 9h2\"/><path d=\"M6.5 20H3.4c0-1 2.6-1.925 2.6-3.5a1.5 1.5 0 0 0-2.6-1.02\"/>","arrow-up":"<path d=\"m5 12 7-7 7 7\"/><path d=\"M12 19V5\"/>","arrow-left":"<path d=\"m12 19-7-7 7-7\"/><path d=\"M19 12H5\"/>","settings-2":"<path d=\"M14 17H5\"/><path d=\"M19 7h-9\"/><circle cx=\"17\" cy=\"17\" r=\"3\"/><circle cx=\"7\" cy=\"7\" r=\"3\"/>","route":"<circle cx=\"6\" cy=\"19\" r=\"3\"/><path d=\"M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15\"/><circle cx=\"18\" cy=\"5\" r=\"3\"/>","clipboard-paste":"<path d=\"M11 14h10\"/><path d=\"M16 4h2a2 2 0 0 1 2 2v1.344\"/><path d=\"m17 18 4-4-4-4\"/><path d=\"M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 1.793-1.113\"/><rect x=\"8\" y=\"2\" width=\"8\" height=\"4\" rx=\"1\"/>","calendar-check":"<path d=\"M8 2v4\"/><path d=\"M16 2v4\"/><rect width=\"18\" height=\"18\" x=\"3\" y=\"4\" rx=\"2\"/><path d=\"M3 10h18\"/><path d=\"m9 16 2 2 4-4\"/>","send":"<path d=\"M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z\"/><path d=\"m21.854 2.147-10.94 10.939\"/>","refresh-cw":"<path d=\"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8\"/><path d=\"M21 3v5h-5\"/><path d=\"M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16\"/><path d=\"M8 16H3v5\"/>"}
+const icons={"search":"<path d=\"m21 21-4.34-4.34\"/><circle cx=\"11\" cy=\"11\" r=\"8\"/>","ellipsis":"<circle cx=\"12\" cy=\"12\" r=\"1\"/><circle cx=\"19\" cy=\"12\" r=\"1\"/><circle cx=\"5\" cy=\"12\" r=\"1\"/>","chevron-down":"<path d=\"m6 9 6 6 6-6\"/>","chevron-right":"<path d=\"m9 18 6-6-6-6\"/>","chevron-left":"<path d=\"m15 18-6-6 6-6\"/>","plus":"<path d=\"M5 12h14\"/><path d=\"M12 5v14\"/>","x":"<path d=\"M18 6 6 18\"/><path d=\"m6 6 12 12\"/>","check":"<path d=\"M20 6 9 17l-5-5\"/>","calendar-days":"<path d=\"M8 2v4\"/><path d=\"M16 2v4\"/><rect width=\"18\" height=\"18\" x=\"3\" y=\"4\" rx=\"2\"/><path d=\"M3 10h18\"/><path d=\"M8 14h.01\"/><path d=\"M12 14h.01\"/><path d=\"M16 14h.01\"/><path d=\"M8 18h.01\"/><path d=\"M12 18h.01\"/><path d=\"M16 18h.01\"/>","users-round":"<path d=\"M18 21a8 8 0 0 0-16 0\"/><circle cx=\"10\" cy=\"8\" r=\"5\"/><path d=\"M22 20c0-3.37-2-6.5-4-8a5 5 0 0 0-.45-8.3\"/>","map-pin":"<path d=\"M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0\"/><circle cx=\"12\" cy=\"10\" r=\"3\"/>","tag":"<path d=\"M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z\"/><circle cx=\"7.5\" cy=\"7.5\" r=\".5\" fill=\"currentColor\"/>","list-filter":"<path d=\"M2 5h20\"/><path d=\"M6 12h12\"/><path d=\"M9 19h6\"/>","sliders-horizontal":"<path d=\"M10 5H3\"/><path d=\"M12 19H3\"/><path d=\"M14 3v4\"/><path d=\"M16 17v4\"/><path d=\"M21 12h-9\"/><path d=\"M21 19h-5\"/><path d=\"M21 5h-7\"/><path d=\"M8 10v4\"/><path d=\"M8 12H3\"/>","history":"<path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"/><path d=\"M3 3v5h5\"/><path d=\"M12 7v5l4 2\"/>","chart-no-axes-column":"<path d=\"M5 21v-6\"/><path d=\"M12 21V3\"/><path d=\"M19 21V9\"/>","map":"<path d=\"M14.106 5.553a2 2 0 0 0 1.788 0l3.659-1.83A1 1 0 0 1 21 4.619v12.764a1 1 0 0 1-.553.894l-4.553 2.277a2 2 0 0 1-1.788 0l-4.212-2.106a2 2 0 0 0-1.788 0l-3.659 1.83A1 1 0 0 1 3 19.381V6.618a1 1 0 0 1 .553-.894l4.553-2.277a2 2 0 0 1 1.788 0z\"/><path d=\"M15 5.764v15\"/><path d=\"M9 3.236v15\"/>","book-open":"<path d=\"M12 7v14\"/><path d=\"M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z\"/>","circle-plus":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M8 12h8\"/><path d=\"M12 8v8\"/>","arrow-up-right":"<path d=\"M7 7h10v10\"/><path d=\"M7 17 17 7\"/>","download":"<path d=\"M12 15V3\"/><path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\"/><path d=\"m7 10 5 5 5-5\"/>","upload":"<path d=\"M12 3v12\"/><path d=\"m17 8-5-5-5 5\"/><path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\"/>","pencil":"<path d=\"M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z\"/><path d=\"m15 5 4 4\"/>","trash-2":"<path d=\"M10 11v6\"/><path d=\"M14 11v6\"/><path d=\"M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6\"/><path d=\"M3 6h18\"/><path d=\"M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2\"/>","rotate-ccw":"<path d=\"M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8\"/><path d=\"M3 3v5h5\"/>","play":"<path d=\"M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z\"/>","pause":"<rect x=\"14\" y=\"3\" width=\"5\" height=\"18\" rx=\"1\"/><rect x=\"5\" y=\"3\" width=\"5\" height=\"18\" rx=\"1\"/>","info":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 16v-4\"/><path d=\"M12 8h.01\"/>","arrow-down-up":"<path d=\"m3 16 4 4 4-4\"/><path d=\"M7 20V4\"/><path d=\"m21 8-4-4-4 4\"/><path d=\"M17 4v16\"/>","move-right":"<path d=\"M18 8L22 12L18 16\"/><path d=\"M2 12H22\"/>","clock-3":"<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M12 6v6h4\"/>","calendar-range":"<rect width=\"18\" height=\"18\" x=\"3\" y=\"4\" rx=\"2\"/><path d=\"M16 2v4\"/><path d=\"M3 10h18\"/><path d=\"M8 2v4\"/><path d=\"M17 14h-6\"/><path d=\"M13 18H7\"/><path d=\"M7 14h.01\"/><path d=\"M17 18h.01\"/>","list":"<path d=\"M3 5h.01\"/><path d=\"M3 12h.01\"/><path d=\"M3 19h.01\"/><path d=\"M8 5h13\"/><path d=\"M8 12h13\"/><path d=\"M8 19h13\"/>","clipboard":"<rect width=\"8\" height=\"4\" x=\"8\" y=\"2\" rx=\"1\" ry=\"1\"/><path d=\"M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2\"/>","copy":"<rect width=\"14\" height=\"14\" x=\"8\" y=\"8\" rx=\"2\" ry=\"2\"/><path d=\"M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2\"/>","cloud-off":"<path d=\"M10.94 5.274A7 7 0 0 1 15.71 10h1.79a4.5 4.5 0 0 1 4.222 6.057\"/><path d=\"M18.796 18.81A4.5 4.5 0 0 1 17.5 19H9A7 7 0 0 1 5.79 5.78\"/><path d=\"m2 2 20 20\"/>","chart-column":"<path d=\"M3 3v16a2 2 0 0 0 2 2h16\"/><path d=\"M18 17V9\"/><path d=\"M13 17V5\"/><path d=\"M8 17v-3\"/>","table-2":"<path d=\"M9 3H5a2 2 0 0 0-2 2v4m6-6h10a2 2 0 0 1 2 2v4M9 3v18m0 0h10a2 2 0 0 0 2-2V9M9 21H5a2 2 0 0 1-2-2V9m0 0h18\"/>","calendar":"<path d=\"M8 2v4\"/><path d=\"M16 2v4\"/><rect width=\"18\" height=\"18\" x=\"3\" y=\"4\" rx=\"2\"/><path d=\"M3 10h18\"/>","check-check":"<path d=\"M18 6 7 17l-5-5\"/><path d=\"m22 10-7.5 7.5L13 16\"/>","user-round":"<circle cx=\"12\" cy=\"8\" r=\"5\"/><path d=\"M20 21a8 8 0 0 0-16 0\"/>","list-todo":"<path d=\"M13 5h8\"/><path d=\"M13 12h8\"/><path d=\"M13 19h8\"/><path d=\"m3 17 2 2 4-4\"/><rect x=\"3\" y=\"4\" width=\"6\" height=\"6\" rx=\"1\"/>","file-text":"<path d=\"M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z\"/><path d=\"M14 2v5a1 1 0 0 0 1 1h5\"/><path d=\"M10 9H8\"/><path d=\"M16 13H8\"/><path d=\"M16 17H8\"/>","undo-2":"<path d=\"M9 14 4 9l5-5\"/><path d=\"M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11\"/>","list-ordered":"<path d=\"M11 5h10\"/><path d=\"M11 12h10\"/><path d=\"M11 19h10\"/><path d=\"M4 4h1v5\"/><path d=\"M4 9h2\"/><path d=\"M6.5 20H3.4c0-1 2.6-1.925 2.6-3.5a1.5 1.5 0 0 0-2.6-1.02\"/>","arrow-up":"<path d=\"m5 12 7-7 7 7\"/><path d=\"M12 19V5\"/>","arrow-left":"<path d=\"m12 19-7-7 7-7\"/><path d=\"M19 12H5\"/>","settings-2":"<path d=\"M14 17H5\"/><path d=\"M19 7h-9\"/><circle cx=\"17\" cy=\"17\" r=\"3\"/><circle cx=\"7\" cy=\"7\" r=\"3\"/>","route":"<circle cx=\"6\" cy=\"19\" r=\"3\"/><path d=\"M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15\"/><circle cx=\"18\" cy=\"5\" r=\"3\"/>","clipboard-paste":"<path d=\"M11 14h10\"/><path d=\"M16 4h2a2 2 0 0 1 2 2v1.344\"/><path d=\"m17 18 4-4-4-4\"/><path d=\"M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 1.793-1.113\"/><rect x=\"8\" y=\"2\" width=\"8\" height=\"4\" rx=\"1\"/>","calendar-check":"<path d=\"M8 2v4\"/><path d=\"M16 2v4\"/><rect width=\"18\" height=\"18\" x=\"3\" y=\"4\" rx=\"2\"/><path d=\"M3 10h18\"/><path d=\"m9 16 2 2 4-4\"/>","send":"<path d=\"M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z\"/><path d=\"m21.854 2.147-10.94 10.939\"/>","refresh-cw":"<path d=\"M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8\"/><path d=\"M21 3v5h-5\"/><path d=\"M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16\"/><path d=\"M8 16H3v5\"/>","image":"<rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"3\"/><circle cx=\"8\" cy=\"8\" r=\"2\"/><path d=\"m21 15-5-5L5 21\"/>","share":"<path d=\"M12 3v12m-5-7 5-5 5 5M6 11H4v10h16V11h-2\"/>"}
 const catalog=[
  {
   "name": "佳木斯",
@@ -1172,7 +1238,7 @@ function pin(p){
  if(lookup(geo.world,p.region)){
    for(const n of [...(manual?.alias||[]),key,key.replace(/市$/,'')]){
      const k=n.toLowerCase()
-     if(lookup(geo.abroad,k)===p.region&&lookup(geo.centers,k))return geo.centers[k]
+     if((!readyGeo.has("places")||lookup(geo.abroad,k)===p.region)&&lookup(geo.centers,k))return geo.centers[k]
    }
    return null
  }
@@ -1313,7 +1379,7 @@ function sanitize(input){input=normalizeEntry(input)
  o.locations=uniq(input.locations.map(({name})=>{
   if(typeof name!=='string'||!name.trim()||name.length>48)throw Error('请检查地点名称')
   return name.trim()
- })).map(locate)
+ })).map(name=>{const item=input.locations.find(p=>p.name===name);return typeof item?.region==='string'&&item.region.length<=64&&item.region?{name,region:item.region}:locate(name)})
  o.cities=uniq(o.locations.map(regionOf));o.people=uniq(o.people.map(canonicalPerson)).sort(order);o.missing=uniq(o.missing.map(canonicalPerson)).sort(order)
  if(o.missing.some(p=>o.people.includes(p)))throw Error('同一人不能同时出席和缺席')
  if(count!==null&&(!Number.isInteger(count)||count<Math.max(1,o.people.length)||count>999))throw Error('总人数不能小于已选人数')
@@ -1636,13 +1702,15 @@ function statPage(rows){
  return grid(panel('活动分布',cloud+``)+panel('常见组合',pairs.slice(0,12).map(([p,n])=>btn('drill',`<span>${esc(JSON.parse(p).join(' + '))}</span><b>${n} 场</b>`,'line',JSON.stringify({tags:JSON.parse(p)}))).join('')||'<small>暂无组合</small>'),panel('标签场次',bars(tags,'tags')))
 }
 
-
 const $=s=>document.querySelector(s)
 const clone=x=>JSON.parse(JSON.stringify(x))
 let all=[],log=[]
 function readBundle(blob){
+ if(blob.changes===undefined)blob.changes=[]
  if(blob.format!=='djql-1'||!Array.isArray(blob.records)||!Array.isArray(blob.changes))throw Error('共享记录格式错误')
- const verify=r=>{if(!r||typeof r.id!=='string'||!/^[a-zA-Z0-9_-]{1,60}$/.test(r.id))throw Error('记录编号无效');return {...sanitize(r),id:r.id}}
+ const verify=r=>{if(!r||typeof r.id!=='string'||!/^[a-zA-Z0-9_-]{1,60}$/.test(r.id))throw Error('记录编号无效');const item={...sanitize(r),id:r.id}
+ if(Number.isSafeInteger(r.photoCount)&&r.photoCount>item.photos.length&&r.photoCount<=60)item.photoCount=r.photoCount
+ return item}
  const data=blob.records.map(verify)
  if(uniq(data.map(x=>x.id)).length!==data.length)throw Error('编号重复')
  const changes=blob.changes.map(x=>({date:String(x.date),old:x.old?verify(x.old):null,after:x.after?verify(x.after):null})).filter(e=>e.after||e.old)
@@ -1664,19 +1732,20 @@ const years=()=>uniq(meetings().filter(inStats).map(r=>r.start.slice(0,4))).sort
 function toast(msg){clearTimeout(noticeTimer);$('#notification').textContent=msg;$('#notification').hidden=false;noticeTimer=setTimeout(()=>$('#notification').hidden=true,3000)}
 function goTop(){window.scrollTo(0,0)}
 function mutate(id,next){return saveCloud(id,next)}
-function resetFrame(){camera=null;focusId='';clearInterval(timer);timer=null;frame=null;selectedPlace=''}
+function resetFrame(){pendingFocus=null;camera=null;focusId='';clearInterval(timer);timer=null;frame=null;selectedPlace=''}
 function nav(k){return tabs.map(([id,i,t],idx)=>(idx===2&&k==='mobile'?btn('add',icon('plus',26),'newround','','记录'):'')+btn('tab',icon(i,19)+t,id===page?'active':'',id)).join('')}
 function render(){
+ if(page!=='feed'||feedMode!=='photos'){gallery=[];albumMonths=[];wallLayout=null}
  const rr=matched()
- app.innerHTML=`<header><div class="wrap"><button class="brand" data-a="home">${logo}都聚齐了</button><nav class="desktop">${nav('desktop')}</nav><div class="tools">${iBtn('search','search','搜索记录')}${iBtn('menu','ellipsis','更多选项')}${btn('add',icon('plus')+'记录','primary desktop')}</div></div></header>
+ app.innerHTML=`<header><div class="wrap"><button class="brand" data-a="home">${logo}都聚齐了</button><nav class="desktop">${nav('desktop')}</nav><div class="tools">${iBtn('refresh','refresh-cw','同步记录')}${iBtn('search','search','搜索记录')}${iBtn('menu','ellipsis','更多选项')}${btn('add',icon('plus')+'记录','primary desktop')}</div></div></header>
  <main class="wrap">
  ${page==='history'?historyPage(all):`
  ${mapBack&&page==='map'?btn('mapBack',icon('arrow-left',17)+'返回记录','textbtn back'):''}${back?btn('back',icon('arrow-left',17)+'返回'+(back.page==='map'?'地图':'统计'),'textbtn back'):''}
  ${searchOpen||f.q?`<div class="searchbox">${icon('search')}<input type="search" id="q" value="${esc(f.q)}" placeholder="搜索地点、成员、活动、备注…" aria-label="搜索">${iBtn('stopsearch','x','关闭搜索')}</div>`:''}
- <div class="syncstatus">${btn("refresh","同步记录","textbtn")}</div><div id="summary">${summary(rr)}</div><div id="filters">${filters()}</div><div id="content">${content(rr)}</div>`}
+ ${page==='feed'?viewSwitch():''}<div id="summary" ${page==='feed'&&feedMode==='photos'?'hidden':''}>${summary(rr)}</div><div id="filters">${filters()}</div><div id="content">${content(rr)}</div>`}
  ${releaseFooter()}</main><nav class="mobile">${nav('mobile')}</nav>`
 }
-function content(rr){return page==='stats'?statPage(rr):page==='map'?mapPage(rr):timeline(rr)}
+function content(rr){return page==='stats'?statPage(rr):page==='map'?renderMap(rr):feedMode==='photos'?wall(rr):timeline(rr)}
 function filters(){
  const labelsF={year:f.year?f.year+' 年':'全部年份',people:f.people.length?f.people.join(' + ')+(f.exact?' 仅':''):'成员',cities:f.cities.join(' / ')||'地点',tags:f.tags.join(' + ')||'活动'}
  const is=Object.keys(f).some(k=>Array.isArray(f[k])?f[k].length:f[k])
@@ -1690,7 +1759,7 @@ function modal(name,html,foot='',sub=false){
  sheet.hidden=false
  $('.sheethead button:last-child').focus({preventScroll:true})
 }
-function close(){sheet.hidden=true;sheet.innerHTML='';app.inert=false;document.body.classList.remove('locked')}
+function close(){if($('#pasted')){$('#notification').hidden=true;clearTimeout(noticeTimer)}sheet.hidden=true;sheet.innerHTML='';app.inert=false;document.body.classList.remove('locked')}
 const primary=(a,t,v='')=>btn(a,t,'primary',v)
 const secondary=(a,t,v='')=>btn(a,t,'secondary',v)
 const choices=(arr,current,a,format=x=>x)=>`<div class="choices">${arr.map(k=>btn(a,esc(format(k)),`chip ${current.includes(k)?'on':''}`,k)).join('')}</div>`
@@ -1714,6 +1783,23 @@ function applyFilter(reset){
  }else if(reset){draft[k]=initial()[k];if(k==='people')draft.exact=false}
  f=draft;resetFrame();close();render();goTop()
 }
+function drill(data,remember=true){
+ if(page!=='feed')feedMode='list'
+ if(remember&&page!=='feed'){back={page,f:clone(f),pos:window.scrollY,pairPos:pairPosition(),progress:page==='map'?frame:null}}
+ if(data.pair){data.people=uniq([...f.people,...data.pair]).sort(order);delete data.pair}
+ for(const k of ['cities','people','tags'])if(data[k]&&!Array.isArray(data[k]))data[k]=k==='cities'?[data[k]]:uniq([...f[k],data[k]])
+ if(page==='map'&&frame!=null)data.only=matched().slice().reverse().slice(0,frame).map(r=>r.id)
+ Object.assign(f,data);resetFrame();page='feed';render();goTop()
+}
+function menu(){
+ const line=(k,i,v)=>btn(k,icon(i,19)+`<span>${v}</span>`+icon('chevron-right',16),'menuline')
+ modal('更多',line('versions','history','修改历史与恢复')+line('announcements','file-text','更新公告')+line('exit','arrow-left','退出登录')+line('rules','info','统计口径与隐私')+
+ `<p class="muted">移除照片后，私有仓库和历史中可能仍有副本。</p>`)
+}
+function versions(){
+ modal('修改历史',log.map(({date,old,after},i)=>`<div class="version"><div><b>${old?after?'编辑':'删除':'新增'} · ${esc(titleOf(old||after))}</b><small>${esc((old||after).start)}　${esc(date)}</small></div>${btn('recover','回退','secondary',i)}</div>`).join('')||'<p>还没有修改记录。</p>','',true)
+}
+
 function moreFilters(){
  const sizes=['','2','3','4','5','6','7','8+']
  // A chart link can target a size that isn't offered in this dialog.
@@ -1724,6 +1810,7 @@ function moreFilters(){
 
 function detail(r){
  if(!r)return
+ if(partialAlbum(r))return openAlbum(r)
  const line=(k,v)=>v?`<div class="data"><small>${k}</small><div>${v}</div></div>`:''
  const show=(k,v,t)=>btn('detailfilter',esc(t||v),'chip',JSON.stringify({[k]:v}))
  const origin=r.kind==='history'
@@ -1734,7 +1821,7 @@ function detail(r){
  line('人物',r.people.map(p=>show('people',p)).join(''))+
  (origin||!r.people.length?'':line('人数',esc(totalText(r))))+
  line('活动',r.tags.map(t=>show('tags',t)).join(''))+
- line('备注',esc(r.note))+album(r)+
+ line('备注',esc(r.note))+`<div class="event-actions">${btn('shareEvent',icon('share',16)+'分享聚会','textbtn',r.id)}</div>`+album(r)+
  (r.raw?`<details><summary>查看录入原文</summary><p>${esc(r.raw)}</p></details>`:''),
  origin?'':btn('remove',icon('trash-2')+'删除','danger',r.id)+primary('edit',icon('pencil',16)+'编辑记录',r.id))
 }
@@ -1800,6 +1887,7 @@ function drawForm(){
  showPeople(!!alwaysShowOthers)
  hintPeople()
  hintPlaces()
+ warmPlaces()
  hintActivities()
 }
 function hintActivities(){
@@ -1844,33 +1932,17 @@ function commit(){
  const extra=fam.incomplete?'家属待确认':samePeople?editing.extra:''
  const count=null
  const r=sanitize({...editing,start:v('start'),end:v('end')||v('start'),kind,count,people,locations:locationList(v('otherCity')),tags,note,missing,extra})
- if(!editing.id){f=initial();page='feed';back=null;goTop()}
+ if(!editing.id){feedMode='list';f=initial();page='feed';back=null;goTop()}
  const id=editing.id||newId()
  mutate(id,{...r,id})
 }
 
 
-function drill(data,remember=true){
- if(remember&&page!=='feed'){back={page,f:clone(f),pos:window.scrollY,pairPos:pairPosition(),progress:page==='map'?frame:null}}
- if(data.pair){data.people=uniq([...f.people,...data.pair]).sort(order);delete data.pair}
- for(const k of ['cities','people','tags'])if(data[k]&&!Array.isArray(data[k]))data[k]=k==='cities'?[data[k]]:uniq([...f[k],data[k]])
- if(page==='map'&&frame!=null)data.only=matched().slice().reverse().slice(0,frame).map(r=>r.id)
- Object.assign(f,data);resetFrame();page='feed';render();goTop()
-}
-function menu(){
- const line=(k,i,v)=>btn(k,icon(i,19)+`<span>${v}</span>`+icon('chevron-right',16),'menuline')
- modal('更多',line('versions','history','修改历史与恢复')+line('announcements','file-text','更新公告')+line('exit','arrow-left','退出登录')+line('rules','info','统计口径与隐私')+
- `<p class="muted">移除照片后，私有仓库和历史中可能仍有副本。</p>`)
-}
-function versions(){
- modal('修改历史',log.map(({date,old,after},i)=>`<div class="version"><div><b>${old?after?'编辑':'删除':'新增'} · ${esc(titleOf(old||after))}</b><small>${esc((old||after).start)}　${esc(date)}</small></div>${btn('recover','回退','secondary',i)}</div>`).join('')||'<p>还没有修改记录。</p>','',true)
-}
-
 
 let camera=null,focusId='',pointers=new Map(),moved=false
 function hintPlaces(){
  const list=locationList($('#otherCity').value)
- $('#placeHint').textContent=list.map(p=>mapped(p.region)?(pointName(p)===p.region?'点亮 '+p.region:pointName(p)+' → '+p.region):p.name+' · 仅保存地点').join('　')
+ $('#placeHint').textContent=!readyGeo.has('places')?'':list.map(p=>mapped(p.region)?(pointName(p)===p.region?'点亮 '+p.region:pointName(p)+' → '+p.region):p.name+' · 仅保存地点').join('　')
  sheet.querySelectorAll('[data-a=placePick]').forEach(b=>b.classList.toggle('on',list.some(p=>p.name===b.dataset.v)))
 }
 function geoBase(){return wideMap?{x:0,y:-14,w:365,h:202}:{x:104.5,y:-29,w:67,h:54}}
@@ -1980,6 +2052,7 @@ function mapFromEvent(v){
   mapBack={page,f:clone(f),id,pos:window.scrollY,back}
   page='map';f=initial();back=null;resetFrame();close();render()
  }else close()
+ if(!readyGeo.has('map')){pendingFocus=[k,id];return}
  focusArea(k,id)
 }
 let mapBack=null
@@ -2014,23 +2087,55 @@ document.addEventListener('wheel',e=>{
 
 
 
-const remotePhotos=typeof syncService!=='undefined'&&syncService
-const pictureCache=new Map()
-let workingPhoto=false,viewer=null
-const jpeg=s=>typeof s==='string'&&s.length<=450000&&/^\/9j\/[A-Za-z0-9+/]+=*$/.test(s)
-async function loadPicture(id,thumb){
- const key=(thumb?'small':'full')+id
- if(!pictureCache.has(key)){
-  const result=(async()=>{
-   const b64=await remotePhotos.photo(id,thumb)
-   if(!jpeg(b64))throw Error('照片不可用')
-   return 'data:image/jpeg;base64,'+b64
-  })().catch(e=>{pictureCache.delete(key);throw e})
-  pictureCache.set(key,result)
-  if(pictureCache.size>100)pictureCache.delete(pictureCache.keys().next().value)
- }
- return pictureCache.get(key)
+// Large archives send three cover IDs per event. Resolve the rest only for
+// visible wall rows or for the event the user has opened.
+const albumLength=r=>r?.photoCount??r?.photos?.length??0
+const partialAlbum=r=>albumLength(r)>(r?.photos?.length||0)
+const albumRequests=new Map()
+let batchTimer=0
+function fillAlbum(id){
+ const row=get(id)
+ if(!row)return Promise.reject(Error('聚会已移除'))
+ if(!partialAlbum(row))return Promise.resolve(row)
+ if(albumRequests.has(id))return albumRequests.get(id).promise
+ let resolve,reject
+ const promise=new Promise((yes,no)=>{resolve=yes;reject=no})
+ albumRequests.set(id,{id,version:snap.versions[id],promise,resolve,reject,queued:true})
+ if(!batchTimer)batchTimer=setTimeout(fetchAlbums,18)
+ return promise
 }
+async function fetchAlbums(){
+ batchTimer=0
+ const jobs=[...albumRequests.values()].filter(x=>x.queued).slice(0,24)
+ for(const job of jobs)job.queued=false
+ if([...albumRequests.values()].some(x=>x.queued))batchTimer=setTimeout(fetchAlbums,25)
+ if(!jobs.length)return
+ try{
+  const {albums}=await call('/media-index',{events:jobs.map(({id,version})=>({id,version}))})
+  for(const job of jobs){
+   const {id,version}=job
+   const row=get(id),source=snap.records.find(r=>r.id===id)
+   const list=albums?.[id]
+   if(!row||!source||snap.versions[id]!==version||!Array.isArray(list)||list.length!==albumLength(row)||list.length>60||
+      !list.every(x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x))||!row.photos.every((x,i)=>list[i]===x)){
+    job.reject(Error('照片已变化，请同步后重试'));continue
+   }
+   row.photos=list.slice();source.photos=list.slice()
+   delete row.photoCount;delete source.photoCount
+   for(const item of gallery)if(item.id===id)item.hash=list[item.i]
+   job.resolve(row)
+  }
+ }catch{for(const job of jobs)job.reject(Error('照片列表加载失败，请重试'))}
+ finally{for(const job of jobs)albumRequests.delete(job.id)}
+}
+function openAlbum(r){
+ modal(titleOf(r),'<div class="blank" id="album-wait">正在加载…</div>')
+ const loading=$('#album-wait')
+ fillAlbum(r.id).then(item=>{if(loading.isConnected)detail(item)})
+  .catch(e=>{if(loading.isConnected){close();toast(e.message)}})
+}
+
+
 // Only for JPEGs just produced from the already oriented canvas pixels.
 // WebKit can create fresh Exif and Photoshop headers even for a blank canvas.
 // Keep the color profile and all JPEG coding segments. Never scan image data
@@ -2065,6 +2170,126 @@ function cleanCanvasJpeg(encoded){
  invalid()
 }
 
+
+const remotePhotos=syncService
+const fullCache=new Map(),thumbCache=new Map(),linkQueue=[],downloads=[]
+let workingPhoto=false,viewer=null,transfers=0,linkTimer=0
+const jpeg=s=>typeof s==='string'&&s.length<=450000&&/^\/9j\/[A-Za-z0-9+/]+=*$/.test(s)
+function requestLink(id,small){
+ if(snap.storage!=='cos-direct')return Promise.resolve(null)
+ return new Promise(resolve=>{
+  linkQueue.push({id,small,resolve})
+  if(!linkTimer)linkTimer=setTimeout(flushLinks,24)
+ })
+}
+function flushLinks(){
+ linkTimer=0
+ const jobs=linkQueue.splice(0)
+ for(const small of [true,false]){
+  const list=jobs.filter(x=>x.small===small)
+  while(list.length){
+   const group=list.splice(0,30)
+   call('/media-links',{ids:group.map(x=>x.id),small}).then(({urls})=>{
+    for(const job of group)job.resolve(urls?.[job.id]||null)
+   }).catch(()=>group.forEach(job=>job.resolve(null)))
+  }
+ }
+}
+function download(fn,priority){
+ return new Promise((resolve,reject)=>{
+  downloads[priority?'unshift':'push']({fn,resolve,reject})
+  drain()
+ })
+}
+function drain(){
+ while(transfers<4&&downloads.length){
+  const {fn,resolve,reject}=downloads.shift()
+  transfers++
+  Promise.resolve().then(fn).then(resolve,reject).finally(()=>{transfers--;drain()})
+ }
+}
+async function directImage(url,id,small){
+ const u=new URL(url)
+ if(u.protocol!=='https:'||!u.hostname.endsWith('.myqcloud.com')||u.pathname!=='/juqi/'+(small?'thumbs':'media')+'/'+id+'.jpg')throw Error()
+ const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),9000)
+ try{
+  const r=await fetch(u,{credentials:'omit',referrerPolicy:'no-referrer',signal:ctl.signal,cache:'no-store',redirect:'error'})
+  if(!r.ok)throw Error()
+  const data=new Uint8Array(await r.arrayBuffer())
+  if(!data.length||data.length>(small?16384:327680))throw Error()
+  if(!small){
+   const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),n=>n.toString(16).padStart(2,'0')).join('')
+   if(id!==hash)throw Error()
+  }
+  let raw=''
+  for(let i=0;i<data.length;i+=16000)raw+=String.fromCharCode(...data.subarray(i,i+16000))
+  const value=btoa(raw)
+  if(!jpeg(value))throw Error()
+  return value
+ }finally{clearTimeout(timer)}
+}
+function loadPicture(id,thumb,preload=false){
+ const cache=thumb?thumbCache:fullCache
+ const old=cache.get(id)
+ if(old){cache.delete(id);cache.set(id,old);return old}
+ const item=requestLink(id,thumb).then(url=>download(async()=>{
+  if(!ticket||leaving)throw Error()
+  if(thumb&&!document.querySelector('img[data-thumb="'+id+'"]'))throw Error()
+  let b64
+  if(url)try{b64=await directImage(url,id,thumb)}catch{}
+  if(!b64)b64=await remotePhotos.photo(id,thumb)
+  if(!jpeg(b64)||leaving)throw Error('照片不可用')
+  return 'data:image/jpeg;base64,'+b64
+ },!thumb&&!preload)).catch(e=>{if(cache.get(id)===item)cache.delete(id);throw e})
+ cache.set(id,item)
+ if(cache.size>(thumb?180:7))cache.delete(cache.keys().next().value)
+ return item
+}
+function pruneImages(records){
+ const ids=new Set(records.flatMap(r=>r.photos||[]))
+ for(const cache of [thumbCache,fullCache])for(const id of cache.keys())if(!ids.has(id))cache.delete(id)
+}
+function movePhoto(offset){
+ if(!viewer)return
+ if(viewer.wallIndex!=null){
+  const p=(viewer.wallIndex+offset+gallery.length)%gallery.length
+  const item=gallery[p]
+  if(item)openPhoto(item.id,item.i,p)
+ }else openPhoto(viewer.id,viewer.i+offset)
+}
+let openRequest=0
+async function openPhoto(id,pos,wallIndex=null){
+ const request=++openRequest
+ let r=get(id)
+ if(partialAlbum(r)){
+  try{r=await fillAlbum(id)}catch(e){toast(e.message);return}
+  if(request!==openRequest||(!sheet.hidden&&wallIndex!=null)||!ticket||wallIndex!=null&&(page!=='feed'||feedMode!=='photos'||gallery[wallIndex]?.id!==id))return
+ }
+ const n=r?.photos?.length
+ if(!n)return
+ const i=(pos+n)%n,hash=r.photos[i],wallMode=wallIndex!=null
+ const total=wallMode?gallery.length:n,at=wallMode?wallIndex:i
+ const box=$('#photoViewer')
+ const here=viewer={id,i,wallIndex}
+ box.innerHTML=`<div class="viewTop">${iBtn('exitphoto','x','返回')}<b>${at+1} / ${total}</b>${iBtn('unlink','trash-2','移除照片')}</div>
+  <div class="stage"><img alt=""><span>正在打开…</span></div>
+  <div class="wall-caption"><b>${esc(timeString(r,true))}　${esc(placeTitle(r))}</b>${r.note?`<small>${esc(r.note)}</small>`:''}
+   ${btn('photoRecord','查看本次聚齐 '+icon('chevron-right',15),'to-record',id)}</div>
+  <div class="viewBottom">${total>1?iBtn('prevphoto','chevron-left','上一张'):''}<a hidden download="${esc(r.start)}-${i+1}.jpg" class="save-image" aria-label="保存照片">${icon('download',19)}保存</a>${total>1?iBtn('nextphoto','chevron-right','下一张'):''}</div>`
+ box.hidden=false;document.body.classList.add('locked');app.inert=true
+ const img=box.querySelector('img'),msg=box.querySelector('.stage span'),save=box.querySelector('a')
+ try{
+  const data=await loadPicture(hash,false)
+  if(viewer!==here)return
+  img.src=data;msg.hidden=true;save.href=data;save.hidden=false
+  if(total>1&&!navigator.connection?.saveData){
+   const follow=wallMode?gallery[(at+1)%total]?.hash:r.photos[(i+1)%n]
+   if(follow)setTimeout(()=>{if(viewer===here)loadPicture(follow,false,true).catch(()=>{})},300)
+  }
+ }catch{msg.textContent='大图未能加载，点此重试';msg.onclick=()=>openPhoto(id,i,wallIndex)}
+}
+
+
 async function resizePhoto(file){
  const url=URL.createObjectURL(file),img=new Image()
  try{
@@ -2091,7 +2316,7 @@ function photoMarkup(r,full,print=false){
  const images=r.photos||[]
  return images.slice(0,full?images.length:3).map((id,i)=>{
   const src=''
-  const n=!full&&i===2&&images.length>3?`<span>+${images.length-3}</span>`:''
+  const n=!full&&i===2&&albumLength(r)>3?`<span>+${albumLength(r)-3}</span>`:''
   const pic=`<img ${src} alt="" data-thumb="${id}">${n}`
   return print?`<span class="pic">${pic}</span>`:btn('lightbox',pic,'pic',r.id+'|'+i,'查看第 '+(i+1)+' 张照片')
  }).join('')
@@ -2102,8 +2327,15 @@ function album(r){
  return `<section class="album"><div><b>照片${r.photos?.length?' · '+r.photos.length:''}</b>${btn('attach',icon('plus',15)+'贴照片','textbtn',r.id)}</div><div class="tiles">${photoMarkup(r,true)}</div><small id="picstatus">${r.photos?.length?'':'可多选，先压缩再保存。'}</small></section>`
 }
 async function fillThumb(img){
- try{img.src=await loadPicture(img.dataset.thumb,true)}
- catch{img.alt='加载失败'}
+ try{
+  if(!img.dataset.thumb&&img.dataset.parent){
+   const item=await fillAlbum(img.dataset.parent)
+   if(!img.isConnected)return
+   img.dataset.thumb=item.photos[+img.dataset.offset]
+  }
+  if(img.isConnected)img.src=await loadPicture(img.dataset.thumb,true)
+ }
+ catch{img.alt='加载失败';img.classList.add('load-failed')}
 }
 const lazyThumb='IntersectionObserver' in window?new IntersectionObserver(entries=>{
  for(const e of entries)if(e.isIntersecting){lazyThumb.unobserve(e.target);fillThumb(e.target)}
@@ -2123,8 +2355,13 @@ function pickPhotos(id){
  picker.onchange=async()=>{
   const files=Array.from(picker.files);picker.remove()
   if(!files.length)return
+  await uploadBatch(id,files)
+ }
+ picker.click()
+}
+async function uploadBatch(id,files){
   if(busy||workingPhoto)return toast('正在同步，请稍候')
-  if((get(id)?.photos?.length||0)+files.length>60)return toast('每场最多 60 张照片，请少选几张')
+  if(albumLength(get(id))+files.length>60)return toast('每场最多 60 张照片，请少选几张')
   workingPhoto=true
   let done=0
   try{
@@ -2136,28 +2373,30 @@ function pickPhotos(id){
     const picture=await resizePhoto(file)
     const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',Uint8Array.from(atob(picture.image),c=>c.charCodeAt(0)))),x=>x.toString(16).padStart(2,'0')).join('')
     if(!current.photos?.includes(hash)){
-     await remotePhotos.appendPhoto(id,hash,picture);render()
+     await remotePhotos.appendPhoto(id,hash,picture);redrawAtAnchor()
     }
     done++;detail(get(id))
    }
    toast('已处理 '+done+' 张，相同照片只保留一份')
-  }catch(e){render();if(get(id))detail(get(id));else close();toast('已完成 '+done+' 张。'+e.message)}
-  finally{workingPhoto=false}
- }
- picker.click()
-}
-async function openPhoto(id,pos){
- const r=get(id),n=r?.photos?.length
- if(!n)return
- const i=(pos+n)%n,hash=r.photos[i]
- const box=$('#photoViewer')
- viewer={id,i}
- box.innerHTML=`<div class="viewTop">${iBtn('exitphoto','x','返回')}<b>${i+1} / ${n}</b>${iBtn('unlink','trash-2','移除照片')}</div><div class="stage"><img alt=""><span>正在打开…</span></div>${n>1?`<div class="viewBottom">${iBtn('prevphoto','chevron-left','上一张')}${iBtn('nextphoto','chevron-right','下一张')}</div>`:''}`
- box.hidden=false;document.body.classList.add('locked');app.inert=true
- const img=box.querySelector('img'),msg=box.querySelector('.stage span')
- try{img.src=await loadPicture(hash,false);msg.hidden=true}catch{msg.textContent='大图未能加载，点此重试';msg.onclick=()=>openPhoto(id,i)}
+  }catch(e){
+   redrawAtAnchor()
+   if(get(id)){
+    detail(get(id))
+    const extra=$('#picstatus')
+    if(extra&&done<files.length){
+     const pending=files.slice(done)
+     const retry=document.createElement('button')
+     retry.className='textbtn'
+     retry.textContent='重试剩余 '+pending.length+' 张'
+     retry.onclick=()=>uploadBatch(id,pending)
+     extra.replaceChildren(retry)
+    }
+   }else close()
+   toast('已完成 '+done+' 张。'+e.message)
+  }finally{workingPhoto=false}
 }
 function exitPhoto(){
+ openRequest++
  const box=$('#photoViewer');box.hidden=true;box.innerHTML='';viewer=null
  if(sheet.hidden){app.inert=false;document.body.classList.remove('locked')}
 }
@@ -2169,20 +2408,20 @@ function setupPhotos(){
  box.addEventListener('touchend',e=>{
   if(!start||!viewer)return
   const dx=e.changedTouches[0].clientX-start.clientX,dy=e.changedTouches[0].clientY-start.clientY
-  if(Math.abs(dx)>45&&Math.abs(dx)>Math.abs(dy)*1.5)openPhoto(viewer.id,viewer.i+(dx>0?-1:1))
+  if(Math.abs(dx)>45&&Math.abs(dx)>Math.abs(dy)*1.5)movePhoto(dx>0?-1:1)
   start=null
  },{passive:true})
  document.addEventListener('keydown',e=>{
   if(!viewer)return
   if(e.key==='Escape'){e.stopImmediatePropagation();exitPhoto()}
-  else if(e.key==='ArrowLeft'||e.key==='ArrowRight')openPhoto(viewer.id,viewer.i+(e.key==='ArrowLeft'?-1:1))
+  else if(e.key==='ArrowLeft'||e.key==='ArrowRight')movePhoto(e.key==='ArrowLeft'?-1:1)
  },true)
 }
 function photoActions(k,v){
  if(k==='attach')pickPhotos(v)
  if(k==='lightbox'){const [id,i]=v.split('|');openPhoto(id,+i)}
  if(k==='exitphoto')exitPhoto()
- if(viewer&&(k==='prevphoto'||k==='nextphoto'))openPhoto(viewer.id,viewer.i+(k==='prevphoto'?-1:1))
+ if(viewer&&(k==='prevphoto'||k==='nextphoto'))movePhoto(k==='prevphoto'?-1:1)
  if(k==='unlink'&&viewer){
   const {id,i}=viewer
   if(!confirm('从这场聚会移除这张照片？修改历史中仍可能保留副本。'))return
@@ -2193,17 +2432,290 @@ function photoActions(k,v){
 setupPhotos()
 
 
+let feedMode='list',gallery=[],albumMonths=[],wallLayout=null,wallFrame=0,wallWidth=0
+function viewSwitch(){
+ const label=(value,text)=>`<button data-a="feedMode" data-v="${value}" aria-pressed="${feedMode===value}" class="${feedMode===value?'active':''}">${text}</button>`
+ return `<div class="wall-nav"><div class="switch">${label('list','列表')}${label('photos','照片')}</div><div id="wall-tools"></div></div>`
+}
+function wall(rows){
+ const selected=rows.concat(all.filter(r=>r.kind==='history'&&(!f.only||f.only.includes(r.id))&&matches(r,f))).sort(newest)
+ gallery=[]
+ albumMonths=[]
+ for(const r of selected){
+  if(!r.photos?.length)continue
+  const month=r.start.slice(0,7)
+  if(albumMonths.at(-1)?.key!==month)albumMonths.push({key:month,start:gallery.length,n:0})
+  for(let i=0;i<albumLength(r);i++)gallery.push({id:r.id,hash:r.photos[i],i})
+  albumMonths.at(-1).n+=albumLength(r)
+ }
+ wallLayout=null
+ requestAnimationFrame(initialWall)
+ if(!gallery.length)return `<div class="blank">${icon('image',28)}<strong>暂无照片</strong></div>`
+ return `<div id="wall"></div><div class="wall-jump" hidden><output hidden></output><input aria-label="快速跳转月份" type="range" min="0" step="1" max="${albumMonths.length-1}" value="0"></div>`
+}
+function initialWall(){
+ const tools=$('#wall-tools')
+ if(!tools||feedMode!=='photos')return
+ tools.innerHTML=gallery.length?`<span>${gallery.length} 张</span>${albumMonths.length>1?`<select aria-label="跳转月份" id="wall-month">${albumMonths.map(({key},i)=>`<option value="${i}">${key.replace('-','.')}</option>`).join('')}</select>`:''}`:''
+ const target=$('#wall')
+ if(!target)return
+ layoutWall(target)
+ paintWall()
+}
+function layoutWall(target){
+ wallWidth=target.clientWidth
+ const cols=innerWidth<=760?3:Math.max(4,Math.min(8,Math.floor(wallWidth/145)))
+ const gap=3,size=(wallWidth+gap)/cols-gap,step=size+gap
+ let y=0
+ for(const m of albumMonths){
+  m.y=y
+  y+=44+Math.ceil(m.n/cols)*step
+ }
+ target.style.height=y+'px'
+ wallLayout={cols,size,step,height:y}
+ const jump=$('.wall-jump')
+ jump.hidden=albumMonths.length<2||y<innerHeight*1.6
+ target.replaceChildren()
+}
+function paintWall(){
+ const target=$('#wall')
+ if(!target||!target.isConnected||!wallLayout)return
+ if(target.clientWidth!==wallWidth)layoutWall(target)
+ const {cols,size,step}=wallLayout
+ const scroll=-target.getBoundingClientRect().top
+ const yMin=scroll-step,yMax=scroll+innerHeight+step*1.5
+ const keep=new Set()
+ let current=0
+ function box(key,text,left,top,width,height){
+  keep.add(key)
+  if(target.querySelector('[data-slot="'+key+'"]'))return
+  target.insertAdjacentHTML('beforeend',text)
+  Object.assign(target.lastElementChild.style,{left:left+'px',top:top+'px',width:width+'px',height:height+'px'})
+  target.lastElementChild.dataset.slot=key
+ }
+ for(const [i,m] of albumMonths.entries()){
+  if(m.y<=scroll+86)current=i
+  if(m.y>yMax)break
+  if(m.y+44>yMin)box('m'+i,`<h3>${m.key.slice(0,4)} 年 ${+m.key.slice(5)} 月 <span>${m.n} 张</span></h3>`,0,m.y,wallWidth,44)
+  const first=Math.max(0,Math.floor((yMin-m.y-44)/step)*cols)
+  const end=Math.min(m.n,Math.ceil((yMax-m.y-44)/step)*cols)
+  for(let q=first;q<end;q++){
+   const pos=m.start+q,image=gallery[pos]
+   const r=get(image.id)
+   box('i'+pos,`<button class="wall-photo" data-a="wallPhoto" data-v="${pos}" aria-label="${esc(r.start+' '+titleOf(r)+' 第 '+(image.i+1)+' 张')}"><img alt="" data-thumb="${image.hash||''}" data-parent="${image.id}" data-offset="${image.i}"></button>`,(q%cols)*step,m.y+44+Math.floor(q/cols)*step,size,size)
+  }
+ }
+ for(const child of Array.from(target.children))if(!keep.has(child.dataset.slot))child.remove()
+ const select=$('#wall-month')
+ const range=$('.wall-jump input')
+ if(select&&document.activeElement!==select)select.value=String(current)
+ if(range&&document.activeElement!==range)range.value=String(current)
+}
+function updateWall(){
+ if(wallFrame||!$('#wall'))return
+ wallFrame=requestAnimationFrame(()=>{wallFrame=0;paintWall()})
+}
+function jumpMonth(i){
+ const area=$('#wall'),m=albumMonths[i]
+ if(!area||!m)return
+ window.scrollBy(0,area.getBoundingClientRect().top+m.y-$('header').getBoundingClientRect().height-4)
+ paintWall()
+}
+function wallMarker(){
+ const el=$('#wall')
+ if(!el||!wallLayout)return null
+ const distance=-el.getBoundingClientRect().top
+ if(distance<0)return null
+ const m=albumMonths.filter(t=>t.y<=distance+80).at(-1)
+ if(!m)return null
+ const row=Math.max(0,Math.floor((distance+80-m.y-44)/wallLayout.step))
+ const p=gallery[m.start+Math.min(m.n-1,row*wallLayout.cols)]
+ return {id:p.id,hash:p.hash,i:p.i,offset:distance-m.y-row*wallLayout.step}
+}
+function restoreWall(anchor){
+ initialWall()
+ const el=$('#wall')
+ if(!el||!anchor)return
+ const pos=gallery.findIndex(p=>p.id===anchor.id&&(anchor.hash?p.hash===anchor.hash:p.i===anchor.i))
+ const m=albumMonths.find(t=>pos>=t.start&&pos<t.start+t.n)
+ if(!m)return
+ const row=Math.floor((pos-m.start)/wallLayout.cols)
+ window.scrollBy(0,el.getBoundingClientRect().top+m.y+row*wallLayout.step+anchor.offset)
+ paintWall()
+}
+function wallAction(k,v){
+ if(k==='feedMode'&&feedMode!==v){feedMode=v;render();goTop()}
+ if(k==='wallPhoto'&&gallery[+v]){const p=gallery[+v];openPhoto(p.id,p.i,+v)}
+ if(k==='photoRecord'&&viewer){const id=viewer.id;exitPhoto();detail(get(id))}
+}
+window.addEventListener('scroll',updateWall,{passive:true})
+window.addEventListener('resize',updateWall)
+document.addEventListener('change',e=>{
+ if(e.target.id==='wall-month')jumpMonth(+e.target.value)
+ if(e.target.matches('.wall-jump input'))$('.wall-jump output').hidden=true
+})
+document.addEventListener('input',e=>{
+ if(!e.target.matches('.wall-jump input'))return
+ const i=+e.target.value
+ const out=$('.wall-jump output')
+ out.hidden=false
+ out.textContent=albumMonths[i].key.replace('-','.')
+ jumpMonth(i)
+})
+
+
+
+function eventLink(id){
+ const url=new URL(location.pathname,location.origin)
+ url.searchParams.set('event',id)
+ return url.href
+}
+async function shareEvent(id){
+ const event=get(id)
+ if(!event)return
+ const url=eventLink(id)
+ // Only the event reference travels in the URL. Do not disclose a note or image
+ // to a link-preview crawler or include any sign-in state.
+ if(navigator.share){
+  try{await navigator.share({title:'都聚齐了',url});return}
+  catch(e){if(e.name==='AbortError')return}
+ }
+ try{await navigator.clipboard.writeText(url);toast('链接已复制')}
+ catch{
+  if(!get(id))return
+  modal('分享聚会',`<label class="field">链接<input readonly id="share-url" type="text" value="${esc(url)}"></label>`,secondary('event','返回',id))
+  $('#share-url').select()
+ }
+}
+function openSharedEvent(){
+ const url=new URL(location.href)
+ const id=url.searchParams.get('event')
+ if(id===null)return
+ url.searchParams.delete('event')
+ history.replaceState(null,'',url)
+ const event=/^[a-zA-Z0-9_-]{1,60}$/.test(id)?get(id):null
+ if(event)detail(event)
+ else toast('这条记录已移除或链接无效')
+}
+
+
+
+let lastHidden=0,syncing=false,needsSync=false,checkTimer=0,lastAction=0,lastChecked=Date.now()
+const safeToSync=()=>!leaving&&ticket&&!document.hidden&&!busy&&!workingPhoto&&!viewer&&sheet.hidden&&!timer&&!pointers.size&&!document.activeElement?.matches('input,textarea,select,[contenteditable=true]')
+function scheduleSync(){
+ clearTimeout(checkTimer)
+ if(!needsSync||document.hidden)return
+ checkTimer=setTimeout(()=>{
+  if(!needsSync)return
+  if(!safeToSync()||syncing||Date.now()-lastAction<900)return scheduleSync()
+  refreshCloud(true)
+ },1200)
+}
+function redrawAtAnchor(){
+ const y=scrollY,pair=pairPosition()
+ const anchor=[...document.querySelectorAll('.row,.history-event [data-a=event],.wall-photo')].find(e=>e.getBoundingClientRect().bottom>72)
+ const top=anchor?.getBoundingClientRect().top
+ const key=anchor?.dataset.v,action=anchor?.dataset.a
+ const marker=typeof wallMarker==='function'?wallMarker():null
+ render()
+ if(marker&&typeof restoreWall==='function')restoreWall(marker)
+ else{
+  const found=anchor&&[...document.querySelectorAll('.row,.history-event [data-a=event],.wall-photo')].find(e=>e.dataset.a===action&&e.dataset.v===key)
+  window.scrollTo(0,found?scrollY+found.getBoundingClientRect().top-top:y)
+ }
+ restorePairPosition(pair)
+}
+function showSync(active){
+ const b=document.querySelector('[data-a=refresh]')
+ if(b){b.classList.toggle('is-syncing',active);b.setAttribute('aria-busy',String(active))}
+}
+async function refreshCloud(auto=false){
+ if(syncing)return
+ if(!safeToSync()){
+  if(!auto&&document.activeElement?.matches('input[type=search]'))document.activeElement.blur()
+  if(!safeToSync()){needsSync=true;return scheduleSync()}
+ }
+ syncing=true;needsSync=false;showSync(true)
+ const initial=snap.revision
+ try{
+  const fresh=await call('/records?lite=1&covers=1&since='+initial)
+  lastChecked=Date.now()
+  if(fresh.unchanged||fresh.revision<=snap.revision)return
+  // Never advance the optimistic version underneath an edit or an upload.
+  if(!safeToSync()||Date.now()-lastAction<800&&auto){needsSync=true;return}
+  replaceState(fresh)
+  redrawAtAnchor()
+ }catch(e){
+  if(!auto)toast('同步失败，请稍后重试')
+ }finally{syncing=false;showSync(false);scheduleSync()}
+}
+async function openVersions(){
+ if(!snap.lite){versions();return}
+ modal('修改历史','<div id="history-loading" class="blank">正在加载…</div>','',true)
+ const current=$('#history-loading')
+ try{
+  const response=await call('/records?history=1')
+  if(!current.isConnected)return
+  if(response.revision<snap.revision)throw Error()
+  replaceState(response)
+  snap.lite=true
+  redrawAtAnchor()
+  versions()
+ }catch{
+  if(current.isConnected)current.innerHTML=btn('versions','重新加载','secondary')
+ }
+}
+function setupSync(){
+ const now=()=>Date.now()
+ let pull=null
+ function cancelPull(){
+  pull=null
+  document.body.style.removeProperty('--pull')
+  document.body.classList.remove('pulling')
+ }
+ document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){lastHidden=now();cancelPull();clearTimeout(checkTimer);return}
+  if(lastHidden&&now()-lastHidden>=300000&&now()-lastChecked>60000)needsSync=true
+  lastHidden=0;scheduleSync()
+ })
+ for(const name of ['scroll','keydown','pointerdown','touchstart','touchmove','input'])document.addEventListener(name,()=>{
+  lastAction=now()
+ },{passive:true,capture:true})
+ document.addEventListener('touchstart',e=>{
+  if(e.touches.length!==1||scrollY>0||!safeToSync()||e.target.closest('header,nav,.viewport,.pair-matrix,.scrolltable,.wall-jump,.stage,input,textarea,select'))return cancelPull()
+  const t=e.touches[0];pull={x:t.clientX,y:t.clientY,distance:0}
+ },{passive:true})
+ document.addEventListener('touchmove',e=>{
+  if(!pull)return
+  if(e.touches.length!==1||scrollY>0||!safeToSync())return cancelPull()
+  const dx=e.touches[0].clientX-pull.x,dy=e.touches[0].clientY-pull.y
+  if(dy<0||Math.abs(dx)>Math.max(8,dy))return cancelPull()
+  if(dy<6)return
+  if(e.cancelable)e.preventDefault()
+  pull.distance=dy
+  document.body.classList.add('pulling')
+  document.body.style.setProperty('--pull',String(Math.min(1,dy/72)))
+ },{passive:false})
+ document.addEventListener('touchcancel',cancelPull)
+ document.addEventListener('touchend',()=>{
+  const ok=pull?.distance>=72;cancelPull()
+  if(ok)refreshCloud()
+ },{passive:true})
+}
+
 
 function drawMap(){
  const target=$('#content')
- if(target&&page==='map')target.innerHTML=mapPage(matched())
+ if(target&&page==='map')target.innerHTML=renderMap(matched())
 }
 function handle(b){
  const k=b.dataset.a,v=b.dataset.v
  if(!k)return
  if(workingPhoto)return toast("正在处理照片，请稍候")
+ if(k==='shareEvent'){shareEvent(v);return}
+ wallAction(k,v)
  photoActions(k,v)
- if(k==='home'||k==='clear'){mapBack=null;if(k==='home')page='feed';back=null;f=initial();searchOpen=false;resetFrame();render();goTop()}
+ if(k==='home'||k==='clear'){mapBack=null;if(k==='home'){page='feed';feedMode='list'}back=null;f=initial();searchOpen=false;resetFrame();render();goTop()}
  if(k==='tab'){mapBack=null;page=v;back=null;searchOpen=!!f.q;resetFrame();render();goTop()}
  if(k==='back'&&back){const old=back;page=old.page;f=old.f;frame=old.progress;back=null;render();window.scrollTo(0,old.pos);restorePairPosition(old.pairPos)}
  if(k==='search'){if(page==='history')page='feed';searchOpen=true;render();goTop();$('#q').focus()}
@@ -2227,9 +2739,11 @@ function handle(b){
  if(k==='close')close()
  if(k==='menu'||k==='toMenu')menu()
  if(k==='rules')modal('统计口径与隐私',`<div class="note"><h4>场次和天数</h4><p>统计自 2023 年起，按聚会开始日期计算。青苹果历届出席保留全部届次。跨城聚会在各地各计一次。同日不同场分别计数。聚会天数按自然日去重，连续多天含首尾两日。年度、月份、星期按开始日。自定义日期范围匹配与之有交集的整场记录。</p><h4>成员和地点</h4><p>按年龄顺序展示八人。出席次数只按明确姓名统计。“一家”等表述会补全已确认的伴侣。新旧记录均按出席名单去重计人数。没有出席名单的场次只计场次，不计人次。</p><p>地点只需输入一次。地图色块按国内城市、境外国家计，圆点按可识别的具体地点计。地名识别使用离线词典，同名地可能误判。地点不明确时只保留原文，不填色。</p><h4>活动和标签</h4><p>同一场的重复表情只计一次。只统计 emoji，包括国旗。文字放在备注里。活动组合仅代表同场出现。</p><h4>数据与照片</h4><p>附图仅存压缩版，原图请自行保留。图标 Lucide，边界由 DataV、Natural Earth / world-atlas 简化。地名取自 GeoNames（CC BY 4.0）、china-area-data。</p></div>`,'',true)
+ if(k==='retryMap'){mapError=false;drawMap()}
  if(k==='add')editForm()
  if(k==='edit')editForm(get(v))
  if(k==='parse'){
+  if(!readyGeo.has('places'))return waitToParse(b)
   const s=$('#pasted').value.trim()
   if(!s||s.includes('\n'))return toast('请粘贴一条聚会记录')
   const temp=webLine(s,all.flatMap(r=>r.locations),'',$('#major').checked)
@@ -2244,7 +2758,7 @@ function handle(b){
  if(k==='commit')commit()
  if(k==='remove')modal('删除这条记录？',`<p>${esc(get(v).start)}　${esc(titleOf(get(v)))}</p><p>删除后可在「更多 → 修改历史」中恢复。</p>`,secondary('event','取消',v)+btn('delete','确认删除','danger',v))
  if(k==='delete')mutate(v,null)
- if(k==='versions')versions()
+ if(k==='versions')openVersions()
  if(k==='announcements'||k==='releaseNotes')showReleaseNotes(k==='announcements')
  if(k==='recover'){const h=log[+v];modal('回退这次修改？',`<p>${esc((h.old||h.after).start)}　${esc(titleOf(h.old||h.after))}</p><p>仅回退这一场的内容。当前版本会留在修改历史中。</p>`,secondary('versions','取消')+primary('confirmRecover','回退',v))}
  if(k==='confirmRecover'){const h=log[+v];mutate((h.old||h.after).id,h.old)}
@@ -2271,7 +2785,7 @@ document.addEventListener('click',ev=>{
  if(b){try{handle(b)}catch(e){toast(e.message)}}
 })
 document.addEventListener('keydown',ev=>{
- if(ev.key==='Escape'&&!sheet.hidden)close()
+ if(ev.key==='Escape'&&!sheet.hidden&&!workingPhoto)close()
  if(ev.key==='Enter'&&ev.target.matches('[role="button"]'))handle(ev.target)
  if(ev.key==='Enter'&&ev.target.id==='q')ev.target.blur()
 })
@@ -2293,7 +2807,7 @@ document.addEventListener('change',ev=>{
  if(t.id==='statcity'){statCity=t.value;render()}
 })
 
-render()
+render();setupSync();openSharedEvent()
  }catch(e){
    starting=false;ticket='';gateButton.disabled=!endpoint
    explanation.textContent=e.name==='Error'?e.message:'打开失败，请检查网络后重试。'
