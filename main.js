@@ -1417,7 +1417,6 @@ function historyPage(records){
    const text=r.kind==='apple'&&!r.note.includes('青苹果')?[titleOf(r),r.note].filter(Boolean).join(' · '):r.note||titleOf(r)
    return `<article class="history-event">
     ${btn('event',`<small>${esc(heading)}</small><strong>${esc(text)}</strong>`,'story '+(r.kind==='apple'?'green':''),r.id)}
-    ${btn('attach',icon('plus',14)+'贴照片','textbtn story-photo',r.id,'贴照片 · '+r.start)}
     ${r.photos?.length?photoStrip(r,false):''}
    </article>`
  }).join('')
@@ -1434,11 +1433,11 @@ function bars(list,type,format=x=>x,scope={}){
 function panel(title,body,add=''){return `<section class="panel block"><h2>${title}${add}</h2>${body}</section>`}
 
 const pairModes={n:'同场次数',last:'最近同场',days:'距今天数'}
-let pairSelection=new Set()
+let pairSelection=new Set(core)
 
 function pairOptions(day){
- return rank(meetings().filter(r=>inStats(r)&&r.start<=day),r=>r.people)
-    .filter(([p])=>!core.includes(p))
+ const totals=rank(meetings().filter(r=>inStats(r)&&r.start<=day),r=>r.people)
+ return attendanceOrder(totals)
 }
 
 function pairTable(rows,names,day){
@@ -1485,11 +1484,10 @@ function pairColor(t){
 
 function matrix(rows,mode='n'){
  const day=today(),options=pairOptions(day)
- const extra=options.filter(([p])=>pairSelection.has(p)).map(([p])=>p)
- const people=[...core,...extra]
+ const people=options.filter(([p])=>pairSelection.has(p)).map(([p])=>p)
  const {grid,strength}=pairTable(rows,people,day)
  const tabs=Object.entries(pairModes).map(([k,v])=>btn('metric',v,k===mode?'active':'',k)).join('')
- const add=options.length?btn('pairPeople',extra.length?'更多 · '+extra.length:'＋ 更多','textbtn pair-more'):''
+ const add=btn('pairPeople',icon('users-round',16)+'人物','textbtn pair-more')
  const labels=people.map(p=>`<b class="pair-top" title="${esc(p)}">${esc(p)}</b>`).join('')
  const cells=people.map((p,i)=>`<b class="pair-left" title="${esc(p)}">${esc(p)}</b>`+people.map((q,j)=>{
   if(i===j)return '<i class="pair-self" aria-hidden="true">·</i>'
@@ -1508,9 +1506,19 @@ function matrix(rows,mode='n'){
 }
 
 function choosePairs(){
- const list=pairOptions(today()).map(([name,n])=>
-  `<label class="pair-choice"><input type="checkbox" value="${esc(name)}" ${pairSelection.has(name)?'checked':''}><span><b>${esc(name)}</b><small>${n} 场</small></span></label>`).join('')
- modal('更多人物',`<div class="pair-choices">${list}</div>`,secondary('pairClear','清空')+primary('pairApply','确定'))
+ const options=pairOptions(today())
+ const group=items=>`<div class="pair-choices">${items.map(([name,n])=>
+  `<label class="pair-choice"><input type="checkbox" value="${esc(name)}" ${pairSelection.has(name)?'checked':''}><span><b>${esc(name)}</b><small>${n} 场</small></span></label>`).join('')}</div>`
+ const more=options.slice(core.length)
+ const body=group(options.slice(0,core.length))+(more.length?'<h4>更多</h4>'+group(more):'')
+ modal('人物',body,secondary('pairClear','清空')+secondary('pairDefault','默认八人')+primary('pairApply','确定'))
+ sheet.querySelector('.inside').addEventListener('change',checkPairChoices)
+ checkPairChoices()
+}
+function checkPairChoices(){
+ const apply=sheet.querySelector('[data-a="pairApply"]')
+ apply.disabled=sheet.querySelectorAll('.pair-choice input:checked').length<2
+ apply.textContent=apply.disabled?'至少选 2 人':'确定'
 }
 
 function refreshPairs(reveal=false){
@@ -1539,10 +1547,14 @@ function restorePairPosition(pos){
 function updatePairs(action,value){
  if(action==='metric'){metric=value;refreshPairs()}
  if(action==='pairPeople')choosePairs()
- if(action==='pairClear')sheet.querySelectorAll('.pair-choice input').forEach(t=>{t.checked=false})
+ if(action==='pairClear'||action==='pairDefault'){
+  for(const box of sheet.querySelectorAll('.pair-choice input'))box.checked=action==='pairDefault'&&core.includes(box.value)
+  checkPairChoices()
+ }
  if(action==='pairApply'){
   const picked=new Set([...sheet.querySelectorAll('.pair-choice input:checked')].map(t=>t.value))
-  const reveal=[...picked].some(p=>!pairSelection.has(p))
+  if(picked.size<2)return
+  const reveal=[...picked].some(p=>!core.includes(p)&&!pairSelection.has(p))
   pairSelection=picked
   close()
   refreshPairs(reveal)
@@ -2189,7 +2201,7 @@ function handle(b){
  if(k==='search'){if(page==='history')page='feed';searchOpen=true;render();goTop();$('#q').focus()}
  if(k==='stopsearch'){searchOpen=false;f.q='';render()}
  if(k==='stat'){stat=v;render()}
- if(k==='metric'||k==='pairPeople'||k==='pairClear'||k==='pairApply')updatePairs(k,v)
+ if(k==='metric'||k==='pairPeople'||k==='pairClear'||k==='pairDefault'||k==='pairApply')updatePairs(k,v)
  if(k==='filter')filterDialog(v)
  if(k==='exact'){draft.exact=v==='yes';for(const child of b.parentNode.children)child.classList.toggle('active',child===b)}
  if(['choose','size','kind'].includes(k)){

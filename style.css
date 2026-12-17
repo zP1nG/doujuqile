@@ -273,8 +273,7 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;text-align:
 .entry .activity-quick .choices [data-a="tagPick"]{font-size:20px;min-height:40px;font-family:'Apple Color Emoji','Segoe UI Emoji','Noto Color Emoji',sans-serif}
 .history-event{position:relative}.history-event+.history-event{border-top:1px solid #edf0ee}
 .history-event .story{padding-top:16px;padding-bottom:16px}.history-event .story:after{top:22px}
-.history-event .story small{padding-right:78px;min-height:22px}.history-event .story strong{margin-top:5px}
-.story-photo{position:absolute;top:4px;right:10px;font-size:13px;min-height:44px;min-width:73px;gap:2px}
+.history-event .story small{min-height:22px}.history-event .story strong{margin-top:5px}
 .history-event .strip{padding:0 14px 16px 42px}
 .history-event .pic{width:min(90px,calc((100% - 14px) / 3))}
 .emojis,.cloud,.activity-quick,.data .chip{font-variant-emoji:emoji}
@@ -310,10 +309,13 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;text-align:
 .pair-top{top:0;box-shadow:0 3px 0 #fff}
 .pair-left{left:0;box-shadow:3px 0 0 #fff}
 .pair-matrix .pair-left.pair-top{z-index:2;box-shadow:3px 3px 0 #fff}
-.pair-choices{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
-.pair-choice{display:flex;gap:9px;min-width:0;align-items:center;border-radius:12px;border:1px solid #dce6df;cursor:pointer;padding:10px}
+.pair-choices{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.sheetfoot [data-a^="pair"]{padding-inline:4px;letter-spacing:normal;white-space:nowrap}
+.sheetfoot [data-a="pairApply"]:disabled{font-size:13px;color:#64756d;background:#eef3f0;cursor:default}
+.sheetfoot [data-a="pairDefault"]{flex:1.25}
+.pair-choice{display:flex;gap:6px;min-width:0;align-items:center;border-radius:12px;border:1px solid #dce6df;cursor:pointer;padding:9px 6px}
 .pair-choice:has(:checked){background:#edf8f2;border-color:#439578;color:#006446}
-.pair-choice input{appearance:auto;width:17px;height:17px;flex:none;margin:0;accent-color:var(--green)}
+.pair-choice input{appearance:auto;width:16px;height:16px;flex:none;margin:0;accent-color:var(--green)}
 .pair-choice span{display:grid;gap:1px;min-width:0}
 .pair-choice b{font-size:15px;font-weight:600;overflow-wrap:anywhere}
 .pair-choice small{font-size:12px;color:#64766f}
@@ -327,5 +329,8 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;text-align:
 @media(max-width:355px){
  .pair-matrix{--col-min:27px;grid-template-columns:30px repeat(var(--columns),minmax(var(--col-min),1fr))}
  .pair-matrix .cell{font-size:11px}.pair-matrix .pair-date{font-size:8.5px}
- .pair-choices{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .pair-choices{gap:5px}
+ .pair-choice{gap:4px;padding-inline:4px}
+ .pair-choice b{font-size:14px}
+ .pair-choice small{font-size:11px}
 }
