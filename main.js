@@ -1221,8 +1221,13 @@ function withoutEmoji(text){return text.replace(emojiPattern,'').replace(/[\uFE0
 function activityValues(tags,note=''){
  return uniq([...tags.flatMap(t=>emojis(t)),...emojis(note)])
 }
-function appleEvent(tags,note){
- return tags.includes('🍏')||note.includes('青苹果')
+// A numbered edition is a special case of a manually selected major event.
+const editionPattern=/青苹果\s*(\d+\.\d+)(?!\d|\.\d)/u
+function editionText(note){return note.match(editionPattern)?.[1]||''}
+function isMajor(r){return r.kind==='story'||r.kind==='apple'}
+function gatheringKind(major,note){
+ if(!major)return 'meet'
+ return editionText(note)?'apple':'story'
 }
 function keepHeadcount(note,source){
  const mentions=uniq(source.match(/\d+\s*人\s*聚齐/gu)||[])
@@ -1243,34 +1248,19 @@ function normalizeEntry(input){
  const words=uniq(r.tags.map(withoutEmoji)).filter(w=>!r.note.includes(w))
  if(words.length)r.note=[r.note,...words].filter(Boolean).join(' · ')
  r.tags=activityValues(r.tags,r.note)
- if(r.kind!=='history'&&appleEvent(r.tags,r.note))r.kind='apple'
+ // Stored apple/story records already belong to history. Never promote a normal
+ // record based on its tags, pasted source, or note when reloading the list.
+ if(isMajor(r))r.kind=gatheringKind(true,r.note)
  return r
 }
-function webLine(line,known=[],me=''){
+function webLine(line,known=[],me='',major=false){
  const r=parseBaseLine(line,known,me)
- // Only the existing group origins keep the standalone history type.
- const tags=emojis(line)
- const isApple=appleEvent(tags,line)
- if(r.kind==='apple'){
-  const rawStart=line.replace(/^\s*\d{4}[./-]\d{1,2}[./-]\d{1,2}(?:\s*[-~～—至]\s*[\d./-]+)?/,'')
-  const peoplePart=line.replace(/青苹果\s*(?:\d+(?:\.\d+)?)?/g,' ').split(/[（(]/)[0]
-  const named=parseBaseLine(peoplePart,known,me)
-  r.people=named.people
-  r.locations=named.locations
-  r.cities=named.cities
-  r.note=rawStart.slice(rawStart.indexOf('青苹果')).trim()
- }
+ // When a pasted line has both a title and a parenthesized note, preserve both.
+ const edition=line.match(editionPattern)?.[0]
+ if(edition&&!r.note.includes(edition))r.note=[edition,r.note].filter(Boolean).join(' · ')
  r.note=keepHeadcount(r.note,line)
- return {...r,count:null,extra:r.extra==='部分名单待补'?'':r.extra,tags,kind:isApple?'apple':'meet'}
+ return {...r,count:null,extra:r.extra==='部分名单待补'?'':r.extra,tags:emojis(line),kind:gatheringKind(major,r.note)}
 }
-function editionText(r,events){
- const explicit=r.note.match(/青苹果\s*(\d+(?:\.\d+)?)/)?.[1]
- if(explicit)return explicit
- const ordered=events.filter(e=>e.kind==='apple').sort((a,b)=>a.start.localeCompare(b.start)||a.id.localeCompare(b.id))
- const pos=ordered.findIndex(e=>e.id===r.id)
- return pos<0?'':String(pos+1)+'.0'
-}
-
 
 function parseBaseLine(line,known=[],me=''){
  line=renamePeople(line)
@@ -1287,12 +1277,10 @@ function parseBaseLine(line,known=[],me=''){
  const missing=[]
  const count=Number(s.match(/(\d+)人聚齐/)?.[1]||s.match(/(\d+)\/\d+聚齐/)?.[1])||(s.includes('两家四人')?4:null)
  const head=s.replace(/[（(][^）)]*[）)]/g,' ')
- const prefix=head.split(/聚齐|青苹果|[（(]/)[0].replace(/缺(?:席)?\s*[a-z ]+/gi,'')
+ const prefix=head.replace(editionPattern,' ').split(/聚齐|青苹果|[（(]/)[0].replace(/缺(?:席)?\s*[a-z ]+/gi,'')
  const {locations,rest}=extractLocations(prefix,known)
  const cities=uniq(locations.map(regionOf))
- if(s.includes('青苹果')){
-   return {...obj,kind:'apple',locations,cities,tags:emojis(head),missing,note:s.replace(/^🍏/,''),count,extra:''}
- }
+
  let familyText=prefix
  for(const p of locations)familyText=familyText.replace(p.name,' ')
  const family=familyMembers(familyText.replace(/^我/,me?me+' ':' '),missing)
@@ -1397,7 +1385,7 @@ function placeTitle(r){
  return uniq(r.locations.map(p=>lookup(geo.world,p.region)?p.region:pointName(p))).join(' · ')
 }
 function titleOf(r){
- if(r.kind==='apple')return ('青苹果 '+editionText(r,all)).trim()
+ if(r.kind==='apple')return ('青苹果 '+editionText(r.note)).trim()
  if(r.kind==='story')return r.note.split(/[，,（(]/)[0].slice(0,25)||placeTitle(r)||'大事件'
  return placeTitle(r)||'地点待补'
 }
@@ -1409,7 +1397,7 @@ function timeline(rows){
  if(!rows.length)return empty()
  return groupBy(rows,r=>r.start.slice(0,7)).map(([m,rs])=>`<section class="month"><h3>${m.slice(0,4)} 年 ${+m.slice(5)} 月 <span>${rs.length} 场</span></h3><div class="panel">${rs.map(r=>{
  const isApple=r.kind==='apple',title=placeTitle(r)||(isApple?titleOf(r):'地点待补')
- const note=isApple&&!placeTitle(r)?r.note.replace(/^青苹果\s*\d+(\.\d+)?/,''):r.kind==='meet'?[r.extra,r.note].filter(Boolean).join(' · '):r.note
+ const note=isApple&&!placeTitle(r)?r.note.replace(editionPattern,'').replace(/^\s*·\s*/,'').trim():r.kind==='meet'?[r.extra,r.note].filter(Boolean).join(' · '):r.note
  const visible=r.tags.slice(0,5)
  const t=visible.map(x=>`<span>${esc(x)}</span>`).join('')+(r.tags.length>visible.length?`<small>+${r.tags.length-visible.length}</small>`:'')
  const crossMonth=r.start.slice(0,7)!==r.end.slice(0,7)
@@ -1420,7 +1408,7 @@ function apples(rows){
  const events=rows.filter(r=>r.kind==='apple').sort((a,b)=>a.start.localeCompare(b.start)||a.id.localeCompare(b.id))
  const header=core.map(p=>`<b>${esc(p)}</b>`).join('')
  const cells=events.map(r=>{
-  const edition=editionText(r,events)
+  const edition=editionText(r.note)
   const cell=p=>btn('event',r.people.includes(p)?'●':'','cell '+(r.people.includes(p)?'hit':'miss'),r.id,titleOf(r)+' '+p)
   return `<b>${esc(edition)}</b>`+core.map(cell).join('')
  }).join('')
@@ -1431,7 +1419,7 @@ function historyPage(records){
  const entries=rows.map(r=>{
    const where=placeTitle(r)
    const heading=[r.start.replaceAll('-','.'),where].filter(Boolean).join(' · ')
-   const text=r.kind==='apple'&&!r.note.includes('青苹果')?[titleOf(r),r.note].filter(Boolean).join(' · '):r.note||titleOf(r)
+   const text=r.note||titleOf(r)
    return `<article class="history-event">
     ${btn('event',`<small>${esc(heading)}</small><strong>${esc(text)}</strong>`,'story '+(r.kind==='apple'?'green':''),r.id)}
     ${r.photos?.length?photoStrip(r,false):''}
@@ -1805,7 +1793,7 @@ function drawForm(){
  <label class="field">活动<input type="text" id="activity" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="输入 emoji，或点下方快捷添加" value="${esc(initialActivities.join(''))}"></label>
  <div class="activity-quick">${choices(quickActivities(),initialActivities,'tagPick')}</div>
  <label class="field">备注<textarea id="note" rows="1" maxlength="1600" placeholder="选填">${esc(r.note)}</textarea></label>
- <label class="major-control"><span><b>大事件</b><small id="majorHint">同步到历史</small></span><input type="checkbox" role="switch" id="major" aria-label="大事件" ${r.kind==='story'?'checked':''}></label>
+ <label class="major-control"><span><b>大事件</b><small id="majorHint">同步到历史</small></span><input type="checkbox" role="switch" id="major" aria-label="大事件" ${isMajor(r)?'checked':''}></label>
  </div>`,secondary('close','取消')+primary('commit','保存记录'))
  const header=sheet.querySelector('.sheethead')
  header.insertBefore(sheet.querySelector('.major-control'),header.lastElementChild)
@@ -1817,17 +1805,13 @@ function drawForm(){
 function hintActivities(){
  const t=$('#activity'),major=$('#major')
  if(!t||!major)return
- const note=$('#note').value
  const tags=emojis(t.value)
  sheet.querySelectorAll('button[data-a="tagPick"]').forEach(b=>{
   const active=tags.includes(b.dataset.v)
   b.classList.toggle('on',active)
   b.setAttribute('aria-pressed',String(active))
  })
- const apple=appleEvent(activityValues(tags,note),note)
- if(apple&&!major.disabled){major.dataset.manual=String(major.checked);major.checked=true;major.disabled=true}
- if(!apple&&major.disabled){major.disabled=false;major.checked=major.dataset.manual==='true'}
- $('#majorHint').textContent=apple?'青苹果 · 自动同步':major.checked?'将同步到历史':'同步到历史'
+ $('#majorHint').textContent=major.checked?'将同步到历史':'同步到历史'
 }
 function setActivity(text,finish=false){
  const input=$('#activity')
@@ -1853,9 +1837,9 @@ function commit(){
  const samePeople=people.length===editing.people.length&&people.every((p,i)=>p===editing.people[i])
  const note=familyNote(v('note'),fam.description)
  const tags=activityValues([v('activity')],note)
- const kind=appleEvent(tags,note)?'apple':$('#major').checked?'story':'meet'
- const oldApple=editing.id&&editing.kind==='apple'&&!editing.people.length&&kind==='apple'
- if(!people.length&&!oldApple)throw Error('请先选择或输入人物')
+ const kind=gatheringKind($('#major').checked,note)
+ const oldMajor=editing.id&&isMajor(editing)&&!editing.people.length&&kind!=='meet'
+ if(!people.length&&!oldMajor)throw Error('请先选择或输入人物')
  const missing=[]
  const extra=fam.incomplete?'家属待确认':samePeople?editing.extra:''
  const count=null
@@ -2248,7 +2232,7 @@ function handle(b){
  if(k==='parse'){
   const s=$('#pasted').value.trim()
   if(!s||s.includes('\n'))return toast('请粘贴一条聚会记录')
-  const temp=webLine(s,all.flatMap(r=>r.locations))
+  const temp=webLine(s,all.flatMap(r=>r.locations),'',$('#major').checked)
   if(!valid(temp.start)||!valid(temp.end))throw Error('日期无效')
   editing={...temp,id:''};drawForm();toast('请核对日期、人物、地点和活动后再保存')
  }
@@ -2296,7 +2280,7 @@ document.addEventListener('input',ev=>{
  if(t.id==='otherCity')hintPlaces()
  if(t.id==='others'&&!ev.isComposing)hintPeople()
  if(t.id==='activity'&&!ev.isComposing)setActivity(t.value)
- if(t.id==='note'||t.id==='major')hintActivities()
+ if(t.id==='major')hintActivities()
  if(t.id==='q'&&!ev.isComposing){f.q=t.value;resetFrame();const rr=matched();$('#summary').innerHTML=summary(rr);$('#filters').innerHTML=filters();$('#content').innerHTML=content(rr)}
  if(t.id==='frame'){clearInterval(timer);timer=null;frame=+t.value;updateMap()}
 })
