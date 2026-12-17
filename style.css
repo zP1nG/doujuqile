@@ -277,7 +277,8 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;text-align:
 .history-event .pic{width:min(90px,calc((100% - 14px) / 3))}
 .emojis,.cloud,.activity-quick,.data .chip{font-variant-emoji:emoji}
 @media(max-width:380px){.entry .activity-quick .choices{grid-template-columns:repeat(5,minmax(0,1fr))}.entry .activity-quick .choices [data-a=tagPick]{font-size:19px}}
-
+.size-options .choices{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+.size-options .choices .chip{min-width:0;padding-inline:4px;min-height:40px}
 
 #pair-card h2{margin-bottom:14px}
 .pair-more{font-size:14px;min-height:40px;margin-block:-8px;padding:0 2px}
