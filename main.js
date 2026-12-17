@@ -1329,15 +1329,7 @@ function sanitize(input){input=normalizeEntry(input)
  return o
 }
 const sizeOf=r=>r.people.length||null
-function pairData(rows,a,b) {
- const rr=rows.filter(r=>r.people.includes(a)&&r.people.includes(b)).sort((a,b)=>a.start.localeCompare(b.start))
- let gap=null,last=''
- for(const r of rr){
-  if(last)gap=Math.max(gap||0,delta(last,r.start))
-  if(r.end>last)last=r.end
- }
- return {n:rr.length,last,gap}
-}
+
 function initial(){return {q:'',year:'',from:'',to:'',people:[],cities:[],tags:[],exact:false,size:'',day:'',weekday:'',month:'',kind:'',point:'',pin:''}}
 function matches(r,f){
  const m=r.start.slice(5,7), y=r.start.slice(0,4)
@@ -1440,17 +1432,135 @@ function bars(list,type,format=x=>x,scope={}){
  return `<div class="bars">${list.map(([s,n])=>btn('drill',`<span>${esc(format(s))}</span><i><em style="width:${n/max*100}%"></em></i><b>${n}</b>`,'bar',JSON.stringify({...scope,[type]:s}))).join('')}</div>`
 }
 function panel(title,body,add=''){return `<section class="panel block"><h2>${title}${add}</h2>${body}</section>`}
-function matrix(rows,mode='n'){
- const names={n:'同场次数',last:'最近同场',gap:'最长间隔'}
- const pairs=core.flatMap(a=>core.map(b=>a===b?null:pairData(rows,a,b)))
- const max=Math.max(1,...pairs.map(p=>p?.n||0))
- return panel('双人记录',`<div class="switch">${Object.entries(names).map(([k,v])=>btn('metric',v,k===mode?'active':'',k)).join('')}</div><div class="matrix"><b></b>${core.map(p=>`<b>${p}</b>`).join('')}${core.map((p,i)=>`<b>${p}</b>`+core.map((q,j)=>{
- const x=pairs[i*core.length+j]
- if(!x)return '<i>·</i>'
- const v=mode==='last'?x.last?x.last.slice(2,4)+'年<br>'+x.last.slice(5).replace('-','/'):null:x[mode]
- return btn('drill',v??'–','cell '+(mode==='last'?'tiny':''),JSON.stringify({pair:[p,q]}),p+' + '+q+' '+(x[mode]??'–')).replace('class="cell',`style="--tone:${(0.07+x.n/max*0.65).toFixed(2)};color:${x.n/max>.66?'white':'#12553f'}" class="cell`)
- }).join('')).join('')}</div><p class="muted">${mode==='n'?'同场包含多人聚会，深色代表更多次。':mode==='last'?'按最近一次共同聚会的结束日期显示。':'单位为天，从上次结束算到下次开始。少于两场显示 –。'}</p>`)
+
+const pairModes={n:'同场次数',last:'最近同场',days:'距今天数'}
+let pairSelection=new Set()
+
+function pairOptions(day){
+ return rank(meetings().filter(r=>inStats(r)&&r.start<=day),r=>r.people)
+    .filter(([p])=>!core.includes(p))
 }
+
+function pairTable(rows,names,day){
+ // One shared object for the two mirrored cells. Count each event only once.
+ const index=new Map(names.map((name,i)=>[name,i]))
+ const grid=names.map(()=>names.map(()=>null))
+ const entries=[]
+ for(const event of rows){
+  const people=uniq(event.people).filter(p=>index.has(p)).map(p=>index.get(p))
+  const end=event.start>day?'':event.end>day?day:event.end
+  for(let x=0;x<people.length;x++)for(let y=x+1;y<people.length;y++){
+   const a=people[x],b=people[y]
+   if(!grid[a][b]){
+    grid[a][b]=grid[b][a]={n:0,last:'',days:null}
+    entries.push(grid[a][b])
+   }
+   const pair=grid[a][b]
+   pair.n++
+   if(end>pair.last)pair.last=end
+  }
+ }
+ let maxCount=1,near=Infinity,far=0
+ for(const entry of entries){
+  maxCount=Math.max(maxCount,entry.n)
+  if(!entry.last)continue
+  entry.days=delta(entry.last,day)
+  near=Math.min(near,entry.days)
+  far=Math.max(far,entry.days)
+ }
+ function strength(item,mode){
+  if(mode==='n')return item.n/maxCount
+  if(item.days==null)return null
+  // Normalize valid pairs on this view, with more contrast near the latest date.
+  return near===far?1:1-Math.sqrt((item.days-near)/(far-near))
+ }
+ return {grid,strength}
+}
+
+function pairColor(t){
+ const rgb=[237,247,242].map((start,i)=>Math.round(start+([0,100,72][i]-start)*t))
+ const light=rgb.reduce((v,c,i)=>v+[.2126,.7152,.0722][i]*Math.pow((c/255+.055)/1.055,2.4),0)
+ return `background-color:rgb(${rgb.join(',')});color:${light<.18?'#fff':light<.33?'#02130e':'#11543e'}`
+}
+
+function matrix(rows,mode='n'){
+ const day=today(),options=pairOptions(day)
+ const extra=options.filter(([p])=>pairSelection.has(p)).map(([p])=>p)
+ const people=[...core,...extra]
+ const {grid,strength}=pairTable(rows,people,day)
+ const tabs=Object.entries(pairModes).map(([k,v])=>btn('metric',v,k===mode?'active':'',k)).join('')
+ const add=options.length?btn('pairPeople',extra.length?'更多 · '+extra.length:'＋ 更多','textbtn pair-more'):''
+ const labels=people.map(p=>`<b class="pair-top" title="${esc(p)}">${esc(p)}</b>`).join('')
+ const cells=people.map((p,i)=>`<b class="pair-left" title="${esc(p)}">${esc(p)}</b>`+people.map((q,j)=>{
+  if(i===j)return '<i class="pair-self" aria-hidden="true">·</i>'
+  const item=grid[i][j]
+  const tone=item?strength(item,mode):null
+  if(tone==null)return `<span class="pair-empty" aria-label="${esc(p+' + '+q)} 无同场记录">${mode==='n'?'0':'–'}</span>`
+  const label=mode==='last'?item.last:mode==='days'?item.days+' 天':item.n+' 次'
+  const value=mode==='last'?`<span>${item.last.slice(2,4)}年<br>${item.last.slice(5).replace('-','/')}</span>`:String(item[mode])
+  const title=esc(`${p} + ${q} ${pairModes[mode]} ${label}`)
+  return `<button class="cell${mode==='last'?' pair-date':''}" style="${pairColor(tone)}" data-a="drill" data-v="${esc(JSON.stringify({pair:[p,q]}))}" aria-label="${title}" title="${title}">${value}</button>`
+ }).join('')).join('')
+ return `<section id="pair-card" class="panel block" data-day="${day}"><h2>双人记录${add}</h2>
+ <div class="switch">${tabs}</div>
+ <div class="matrix pair-matrix" style="--columns:${people.length}" aria-label="${pairModes[mode]}" tabindex="0">
+ <b class="pair-left pair-top"></b>${labels}${cells}</div></section>`
+}
+
+function choosePairs(){
+ const list=pairOptions(today()).map(([name,n])=>
+  `<label class="pair-choice"><input type="checkbox" value="${esc(name)}" ${pairSelection.has(name)?'checked':''}><span><b>${esc(name)}</b><small>${n} 场</small></span></label>`).join('')
+ modal('更多人物',`<div class="pair-choices">${list}</div>`,secondary('pairClear','清空')+primary('pairApply','确定'))
+}
+
+function refreshPairs(reveal=false){
+ const el=$('#pair-card'),grid=el?.querySelector('.pair-matrix')
+ if(!grid)return
+ const x=grid.scrollLeft,y=grid.scrollTop
+ el.outerHTML=matrix(matched(),metric)
+ const next=$('.pair-matrix')
+ next.scrollLeft=reveal?next.scrollWidth:x
+ next.scrollTop=reveal?0:y
+ if(reveal){
+  const box=$('#pair-card').getBoundingClientRect()
+  const top=document.querySelector('header').getBoundingClientRect().bottom+8
+  const bottom=innerHeight-document.querySelector('nav.mobile').getBoundingClientRect().height-10
+  if(box.bottom>bottom&&box.top>top)window.scrollBy(0,Math.min(box.bottom-bottom,box.top-top))
+ }
+}
+function pairPosition(){
+ const grid=$('.pair-matrix')
+ return grid?[grid.scrollLeft,grid.scrollTop]:null
+}
+function restorePairPosition(pos){
+ const grid=$('.pair-matrix')
+ if(pos&&grid)grid.scrollTo(...pos)
+}
+function updatePairs(action,value){
+ if(action==='metric'){metric=value;refreshPairs()}
+ if(action==='pairPeople')choosePairs()
+ if(action==='pairClear')sheet.querySelectorAll('.pair-choice input').forEach(t=>{t.checked=false})
+ if(action==='pairApply'){
+  const picked=new Set([...sheet.querySelectorAll('.pair-choice input:checked')].map(t=>t.value))
+  const reveal=[...picked].some(p=>!pairSelection.has(p))
+  pairSelection=picked
+  close()
+  refreshPairs(reveal)
+ }
+}
+// Keep a long-open view current across midnight in the same time zone as event dates.
+function checkPairDay(){
+ const card=$('#pair-card')
+ if(card&&card.dataset.day!==today())refreshPairs()
+}
+function schedulePairDay(){
+ const ms=86400000-((Date.now()+28800000)%86400000)
+ setTimeout(()=>{checkPairDay();schedulePairDay()},ms+100)
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkPairDay()})
+schedulePairDay()
+
+
 function currentStats(rows){
  return [rank(rows,r=>r.people),rank(rows,r=>r.cities),rank(rows,r=>r.tags)]
 }
@@ -1554,7 +1664,7 @@ function filters(){
  const labelsF={year:f.year?f.year+' 年':'全部年份',people:f.people.length?f.people.join(' + ')+(f.exact?' 仅':''):'成员',cities:f.cities.join(' / ')||'地点',tags:f.tags.join(' + ')||'活动'}
  const is=Object.keys(f).some(k=>Array.isArray(f[k])?f[k].length:f[k])
  const rest=[f.from&&'从 '+f.from,f.to&&'至 '+f.to,f.size&&(f.size==='?'?'未列名单':f.size+' 人'),f.kind&&kinds[f.kind],f.weekday&&'周'+week[+f.weekday],f.month&&+f.month+' 月',f.point,f.pin].filter(Boolean)
- return `<div class="filters">${Object.entries(labelsF).map(([k,v])=>btn('filter',`<span>${esc(v)}</span>`+icon('chevron-down',13),'select '+(f[k].length?'on':''),k)).join('')}${btn('filter',icon('sliders-horizontal',18),'select more '+(rest.length?'on':''),'more','更多筛选')}</div>${is?`<div class="filtered"><span>${rest.length?esc(rest.join(' · ')):f.exact?'仅所选成员':'已筛选'}</span>${btn('clear','清空筛选 '+icon('x',14),'textbtn')}</div>`:''}`
+ return `<div class="filters">${Object.entries(labelsF).map(([k,v])=>btn('filter',`<span>${esc(v)}</span>`+icon('chevron-down',13),'select '+(f[k].length?'on':''),k)).join('')}${btn('filter',icon('sliders-horizontal',18),'select more '+(rest.length?'on':''),'more','更多筛选')}</div>${is?`<div class="filtered"><span>${rest.length?esc(rest.join(' · ')):f.exact?'仅所选':'已筛选'}</span>${btn('clear','清空筛选 '+icon('x',14),'textbtn')}</div>`:''}`
 }
 function modal(name,html,foot='',sub=false){
  sheet.innerHTML=`<div class="shade" data-a="close"></div><section class="sheetcard" role="dialog" aria-modal="true" aria-label="${esc(name)}"><div class="sheethead">${sub?iBtn('toMenu','arrow-left','返回'):''}<h2>${esc(name)}</h2>${iBtn('close','x','关闭')}</div><div class="inside">${html}</div>${foot?`<div class="sheetfoot">${foot}</div>`:''}</section>`
@@ -1572,7 +1682,7 @@ function filterDialog(k){
  draft=clone(f);draft.field=k
  let body=''
  if(k==='year')body=choices(['',...years()],[f.year],'choose',x=>x?x+' 年':'全部年份')
- if(k==='people')body=`<div class="switch" id="exact">${btn('exact','包含所选',!f.exact?'active':'','no')}${btn('exact','仅所选成员',f.exact?'active':'','yes')}</div><h4>原群成员</h4>`+choices(core,f.people,'choose')+'<h4>更多</h4>'+choices(morePeople(),f.people,'choose')
+ if(k==='people')body=`<div class="switch" id="exact">${btn('exact','包含所选',!f.exact?'active':'','no')}${btn('exact','仅所选',f.exact?'active':'','yes')}</div>`+choices(core,f.people,'choose')+'<h4>更多</h4>'+choices(morePeople(),f.people,'choose')
  if(k==='cities')body=choices(citiesList(),f.cities,'choose')
  if(k==='tags')body=choices(tagsList(),f.tags,'choose')
  if(k==='more')body=`<div class="half">${field('from','开始日期',f.from,'date')}${field('to','结束日期',f.to,'date')}</div><h4>参与人数</h4>`+choices(['','1','2','3','4','5','6','7','8+','?'],[f.size],'size',v=>v==='?'?'未列名单':v?v+' 人':'全部')+'<h4>类型</h4>'+choices(['','meet','apple','story'],[f.kind],'kind',v=>kinds[v]||'全部')
@@ -1721,7 +1831,7 @@ function commit(){
 
 
 function drill(data,remember=true){
- if(remember&&page!=='feed'){back={page,f:clone(f),pos:window.scrollY,progress:page==='map'?frame:null}}
+ if(remember&&page!=='feed'){back={page,f:clone(f),pos:window.scrollY,pairPos:pairPosition(),progress:page==='map'?frame:null}}
  if(data.pair){data.people=uniq([...f.people,...data.pair]).sort(order);delete data.pair}
  for(const k of ['cities','people','tags'])if(data[k]&&!Array.isArray(data[k]))data[k]=k==='cities'?[data[k]]:uniq([...f[k],data[k]])
  if(page==='map'&&frame!=null)data.only=matched().slice().reverse().slice(0,frame).map(r=>r.id)
@@ -2075,11 +2185,11 @@ function handle(b){
  photoActions(k,v)
  if(k==='home'||k==='clear'){mapBack=null;if(k==='home')page='feed';back=null;f=initial();searchOpen=false;resetFrame();render();goTop()}
  if(k==='tab'){mapBack=null;page=v;back=null;searchOpen=!!f.q;resetFrame();render();goTop()}
- if(k==='back'&&back){const old=back;page=old.page;f=old.f;frame=old.progress;back=null;render();window.scrollTo(0,old.pos)}
+ if(k==='back'&&back){const old=back;page=old.page;f=old.f;frame=old.progress;back=null;render();window.scrollTo(0,old.pos);restorePairPosition(old.pairPos)}
  if(k==='search'){if(page==='history')page='feed';searchOpen=true;render();goTop();$('#q').focus()}
  if(k==='stopsearch'){searchOpen=false;f.q='';render()}
  if(k==='stat'){stat=v;render()}
- if(k==='metric'){metric=v;render()}
+ if(k==='metric'||k==='pairPeople'||k==='pairClear'||k==='pairApply')updatePairs(k,v)
  if(k==='filter')filterDialog(v)
  if(k==='exact'){draft.exact=v==='yes';for(const child of b.parentNode.children)child.classList.toggle('active',child===b)}
  if(['choose','size','kind'].includes(k)){
