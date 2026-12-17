@@ -76,7 +76,7 @@ async function tryResume(){
   if(!starting)await start('resume',device)
  }catch{
   remember.checked=false;remember.disabled=true
-  explanation.textContent='此浏览器暂不支持记住设备，仍可用群口令登录。'
+  explanation.textContent='此浏览器暂不支持记住设备，仍可用口令登录。'
  }finally{if(!starting)gateButton.disabled=false}
 }
 
@@ -91,6 +91,8 @@ async function call(path,body){
    if(!result.ok){
      if(result.status===401){if(path==='/resume')await forgetDevice();if(ticket){ticket='';location.reload()}}
      const problem=await result.json().catch(()=>({}))
+     if(result.status===401&&path==='/login')problem.message='口令不正确'
+     if(result.status===401&&path==='/resume')problem.message='设备登录已过期，请重新输入口令'
      throw Object.assign(Error(problem.message||'服务暂时不可用，请稍后重试'),{status:result.status})
    }
    if(path.includes('/photos/')||path.includes('/thumbs/')){
@@ -109,7 +111,7 @@ async function start(mode,remembered=null){
  secretEntry.value=''
  gateButton.disabled=true
  try{
-   explanation.textContent='正在核对群口令…'
+   explanation.textContent='正在核对口令…'
    const device=mode==='cloud'&&remember.checked?await newDevice():null
    const snap=mode==='resume'?await resume(remembered):await call('/login',{phrase:input,publicKey:device?.publicKey})
    input=''
@@ -203,7 +205,7 @@ async function start(mode,remembered=null){
      }catch(e){toast(e.message)}
      finally{busy=false}
    }
-   const releases=[{"version":"v1.0","title":"首次发布","date":"2026-12-17","items":["记一场聚齐，点选人物、地点和 emoji，也可以直接粘贴一行记录。","按时间、人物、地点和活动筛选，点进统计数字就能回看对应的聚会。","在双人记录里自由选择人物，查看同场次数、最近同场日期和距今天数。","在地图上点亮去过的地方，在群史里翻看大事件和历届青苹果。","点开聚会详情就能贴照片。照片自动压缩，多人同时上传也能合并。"]}]
+   const releases=[{"version":"v1.0","title":"首次发布","date":"2026-12-17","items":["记录一次聚齐，点选人物、地点和 emoji，也可以直接粘贴一行记录。","按时间、人物、地点和活动筛选，点进统计数字就能回看对应的聚会。","在双人记录里自由选择人物，查看同场次数、最近同场日期和距今天数。","在地图上点亮去过的地方，在历史里翻看大事件和历届青苹果。","点开聚会详情就能贴照片。照片自动压缩，多人同时上传也能合并。"]}]
 
 function releaseFooter(){
  return `<footer><button type="button" data-a="releaseNotes" aria-haspopup="dialog" title="更新公告">都聚齐了 · ${esc(releases[0].version)}</button></footer>`
@@ -1281,7 +1283,7 @@ function parseBaseLine(line,known=[],me=''){
    s=s.slice(full.length).trim()
  } else if(s.startsWith('昨天')){start=end=plus(start,-1);s=s.slice(2)}
  const obj={start,end,kind:'meet',people:[],cities:[],locations:[],tags:[],note:'',count:null,missing:[],extra:'',raw:line.trim()}
- if(/^(群史[：:\s]|.*四字首次|.*群聊没有名字|.*给群聊命名)/.test(s))return {...obj,kind:'history',note:s}
+ if(/^([群历]史[：:\s]|.*四字首次|.*群聊没有名字|.*给群聊命名)/.test(s))return {...obj,kind:'history',note:s}
  const missing=[]
  const count=Number(s.match(/(\d+)人聚齐/)?.[1]||s.match(/(\d+)\/\d+聚齐/)?.[1])||(s.includes('两家四人')?4:null)
  const head=s.replace(/[（(][^）)]*[）)]/g,' ')
@@ -1340,7 +1342,7 @@ function sanitize(input){input=normalizeEntry(input)
   }
  }
  if(kind==='meet'&&!o.people.length&&!o.count)throw Error('请先选择或输入人物')
- if(kind==='history'&&!o.note)throw Error('请填写群史内容')
+ if(kind==='history'&&!o.note)throw Error('请填写历史内容')
  return o
 }
 const sizeOf=r=>r.people.length||null
@@ -1363,7 +1365,7 @@ function matches(r,f){
 
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const icon=(k,n=18)=>`<svg width="${n}" height="${n}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[k]||''}</svg>`
-const logo=`<svg width="33" height="34" viewBox="0 0 42 44" fill="none" aria-hidden="true"><path d="M20.8 12C19 5 25.4.6 32 1.6 32 8 28.1 12 20.8 12Z" fill="#83bc47"/><path d="M20.7 14.5C5 5.8-2.8 23.8 8.8 38.6 13 44 17 40 21 40s8.5 4 12.5-1.4C45 23.8 36.8 6 20.7 14.5Z" fill="#027453"/><path d="M12.5 29.4q8 8.4 17 0" stroke="white" stroke-width="2.5" stroke-linecap="round"/><circle cx="15.3" cy="23" r="1.8" fill="white"/><circle cx="26.6" cy="23" r="1.8" fill="white"/></svg>`
+const logo="<svg width=\"33\" height=\"34\" viewBox=\"0 0 42 44\" fill=\"none\" aria-hidden=\"true\"><path d=\"M20.8 12C19 5 25.4.6 32 1.6 32 8 28.1 12 20.8 12Z\" fill=\"#83bc47\"/><path d=\"M20.7 14.5C5 5.8-2.8 23.8 8.8 38.6 13 44 17 40 21 40s8.5 4 12.5-1.4C45 23.8 36.8 6 20.7 14.5Z\" fill=\"#027453\"/></svg>"
 const week='日一二三四五六'
 const btn=(action,body,cl='',value='',aria='')=>`<button type="button" class="${cl}" data-a="${action}" data-v="${esc(value)}" ${aria?`aria-label="${esc(aria)}" title="${esc(aria)}"`:''}>${body}</button>`
 const iBtn=(a,i,aria,v='')=>btn(a,icon(i,21),'iconbtn',v,aria)
@@ -1372,7 +1374,7 @@ const groupBy=(a,fn)=>{const map=new Map();for(const r of a){const k=fn(r);if(!m
 const rank=(rows,fn)=>{const m=new Map();for(const r of rows)for(const k of uniq(fn(r)))m.set(k,(m.get(k)||0)+1);return [...m].sort((a,b)=>b[1]-a[1]||order(a[0],b[0]))}
 function dayCount(a){return uniq(a.flatMap(r=>dates(r.start,r.end))).length}
 function totalText(r){return r.people.length?r.people.length+' 人':'未列出席名单'}
-const kinds={meet:'日常聚齐',apple:'青苹果',story:'重要聚会',history:'群史纪事'}
+const kinds={meet:'日常聚齐',apple:'青苹果',story:'重要聚会',history:'历史纪事'}
 const timeString=(r,long=false)=>{
  const d=r.start.slice(0,7)===r.end.slice(0,7)?8:r.start.slice(0,4)===r.end.slice(0,4)?5:0
  return (r.start.slice(long?0:8)+(r.end!==r.start?' – '+r.end.slice(d):'')).replaceAll('-','.')
@@ -1661,7 +1663,7 @@ function readBundle(blob){
 {const b=readBundle({...snap,format:'djql-1'});all=b.data;log=b.changes}
 let page='feed',f=initial(),stat='概览',statCity='',metric='n',calendarYear='',wideMap=false,frame=null,timer=null,selectedPlace='',back=null,scrollAt=0
 let searchOpen=false,editing=null,draft=null,pending=null,noticeTimer
-const tabs=[['feed','list','记录'],['stats','chart-no-axes-column','统计'],['map','map','地图'],['history','book-open','群史']]
+const tabs=[['feed','list','记录'],['stats','chart-no-axes-column','统计'],['map','map','地图'],['history','book-open','历史']]
 const app=$('#app'),sheet=$('#sheet')
 const used=r=>r.kind!=='history'
 const meetings=()=>all.filter(used).sort(newest)
@@ -1675,15 +1677,15 @@ function toast(msg){clearTimeout(noticeTimer);$('#notification').textContent=msg
 function goTop(){window.scrollTo(0,0)}
 function mutate(id,next){return saveCloud(id,next)}
 function resetFrame(){camera=null;focusId='';clearInterval(timer);timer=null;frame=null;selectedPlace=''}
-function nav(k){return tabs.map(([id,i,t],idx)=>(idx===2&&k==='mobile'?btn('add',icon('plus',26),'newround','','记一场'):'')+btn('tab',icon(i,19)+t,id===page?'active':'',id)).join('')}
+function nav(k){return tabs.map(([id,i,t],idx)=>(idx===2&&k==='mobile'?btn('add',icon('plus',26),'newround','','记录'):'')+btn('tab',icon(i,19)+t,id===page?'active':'',id)).join('')}
 function render(){
  const rr=matched()
- app.innerHTML=`<header><div class="wrap"><button class="brand" data-a="home">${logo}都聚齐了</button><nav class="desktop">${nav('desktop')}</nav><div class="tools">${iBtn('search','search','搜索记录')}${iBtn('menu','ellipsis','更多选项')}${btn('add',icon('plus')+'记一场','primary desktop')}</div></div></header>
+ app.innerHTML=`<header><div class="wrap"><button class="brand" data-a="home">${logo}都聚齐了</button><nav class="desktop">${nav('desktop')}</nav><div class="tools">${iBtn('search','search','搜索记录')}${iBtn('menu','ellipsis','更多选项')}${btn('add',icon('plus')+'记录','primary desktop')}</div></div></header>
  <main class="wrap">
  ${page==='history'?historyPage(all):`
  ${mapBack&&page==='map'?btn('mapBack',icon('arrow-left',17)+'返回记录','textbtn back'):''}${back?btn('back',icon('arrow-left',17)+'返回'+(back.page==='map'?'地图':'统计'),'textbtn back'):''}
  ${searchOpen||f.q?`<div class="searchbox">${icon('search')}<input type="search" id="q" value="${esc(f.q)}" placeholder="搜索地点、成员、活动、备注…" aria-label="搜索">${iBtn('stopsearch','x','关闭搜索')}</div>`:''}
- <div class="syncstatus"><span>群内共享</span>${btn("refresh","同步记录","textbtn")}</div><div id="summary">${summary(rr)}</div><div id="filters">${filters()}</div><div id="content">${content(rr)}</div>`}
+ <div class="syncstatus">${btn("refresh","同步记录","textbtn")}</div><div id="summary">${summary(rr)}</div><div id="filters">${filters()}</div><div id="content">${content(rr)}</div>`}
  ${releaseFooter()}</main><nav class="mobile">${nav('mobile')}</nav>`
 }
 function content(rr){return page==='stats'?statPage(rr):page==='map'?mapPage(rr):timeline(rr)}
@@ -1730,7 +1732,7 @@ function detail(r){
  const line=(k,v)=>v?`<div class="data"><small>${k}</small><div>${v}</div></div>`:''
  const show=(k,v,t)=>btn('detailfilter',esc(t||v),'chip',JSON.stringify({[k]:v}))
  const origin=r.kind==='history'
- modal(origin?'群史纪事':titleOf(r),
+ modal(origin?'历史纪事':titleOf(r),
  `<p class="datebig">${timeString(r,true)}　${dayLabel(r)}</p>`+
  line('地点',r.locations.map(p=>show('pin',pointName(p),pointName(p)+(p.region!==pointName(p)?' · '+p.region:''))).join(''))+
  line('地图',r.cities.filter(mapped).map(k=>btn('locate',icon('map-pin',15)+'在地图上看'+(r.cities.length>1?' · '+esc(k):''),'textbtn locate',JSON.stringify([r.id,k]))).join(''))+
@@ -1784,7 +1786,7 @@ function drawForm(){
  const other=r.people.filter(p=>!core.includes(p)).join(' ')
  const alwaysShowOthers=other||!core.length
  const initialActivities=activityValues(r.tags,r.note)
- modal(r.id?'编辑记录':'记一场',
+ modal(r.id?'编辑记录':'记录',
  `<div class="entry">
  ${!r.id?`<div class="parser"><input id="pasted" aria-label="粘贴一行" placeholder="也可以粘贴原文识别">${btn('parse',icon('clipboard-paste',16)+'识别','textbtn')}</div>`:''}
  <div class="half">${field('start','日期',r.start,'date')}${field('end','结束日期',r.end,'date')}</div>
@@ -1796,7 +1798,7 @@ function drawForm(){
  <label class="field">活动<input type="text" id="activity" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="输入 emoji，或点下方快捷添加" value="${esc(initialActivities.join(''))}"></label>
  <div class="activity-quick">${choices(quickActivities(),initialActivities,'tagPick')}</div>
  <label class="field">备注<textarea id="note" rows="1" maxlength="1600" placeholder="选填">${esc(r.note)}</textarea></label>
- <label class="major-control"><span><b>大事件</b><small id="majorHint">同步到群史</small></span><input type="checkbox" role="switch" id="major" aria-label="大事件" ${r.kind==='story'?'checked':''}></label>
+ <label class="major-control"><span><b>大事件</b><small id="majorHint">同步到历史</small></span><input type="checkbox" role="switch" id="major" aria-label="大事件" ${r.kind==='story'?'checked':''}></label>
  </div>`,secondary('close','取消')+primary('commit','保存记录'))
  const header=sheet.querySelector('.sheethead')
  header.insertBefore(sheet.querySelector('.major-control'),header.lastElementChild)
@@ -1818,7 +1820,7 @@ function hintActivities(){
  const apple=appleEvent(activityValues(tags,note),note)
  if(apple&&!major.disabled){major.dataset.manual=String(major.checked);major.checked=true;major.disabled=true}
  if(!apple&&major.disabled){major.disabled=false;major.checked=major.dataset.manual==='true'}
- $('#majorHint').textContent=apple?'青苹果 · 自动同步':major.checked?'将同步到群史':'同步到群史'
+ $('#majorHint').textContent=apple?'青苹果 · 自动同步':major.checked?'将同步到历史':'同步到历史'
 }
 function setActivity(text,finish=false){
  const input=$('#activity')

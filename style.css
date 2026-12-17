@@ -252,10 +252,9 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;text-align:
 .gate label{font-size:14px;font-weight:580}.gate input{display:block;background:#f8fbf9;width:100%;border-radius:12px;font-size:16px;border:1px solid #dbe7e0;padding:13px;margin:8px 0 16px;outline-color:#087455}
 .gate .primary{height:49px;width:100%;font-size:16px}.gate :disabled{opacity:.48;cursor:default}
 #explain{margin:12px 0 0;color:#596c65;font-size:13px;background:none}
-.syncstatus{display:flex;align-items:center;justify-content:space-between;font-size:14px;color:var(--green)}
+.syncstatus{display:flex;justify-content:flex-end;padding-bottom:12px;font-size:13px}
 #explain:empty{display:none}
-.syncstatus{padding:0 0 12px;font-size:13px;color:var(--muted)}.syncstatus button{color:var(--green)}
-.syncstatus b{font-weight:600;color:var(--green)}
+.syncstatus button{color:var(--green)}
 #notification{max-width:min(390px,90%)}
 
 .gate .remember{display:flex;gap:8px;align-items:center;font-weight:450;color:#45625a;margin:-4px 0 16px;min-height:32px}
