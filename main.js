@@ -58,12 +58,12 @@ async function forgetDevice(){
 }
 let leaving=false
 const exits=typeof BroadcastChannel==='function'?new BroadcastChannel('juqi-exit-'+deviceScope):null
-if(exits)exits.onmessage=()=>{if(ticket){ticket='';location.reload()}}
+if(exits)exits.onmessage=()=>{if(ticket){leaving=true;ticket='';location.reload()}}
 async function signOut(){
  if(leaving)return
  leaving=true;ticket=''
- await forgetDevice()
  exits?.postMessage('end')
+ await Promise.all([forgetDevice(),clearQueueData()])
  location.reload()
 }
 async function tryResume(){
@@ -80,31 +80,169 @@ async function tryResume(){
  }finally{if(!starting)gateButton.disabled=false}
 }
 
-async function call(path,body,photoProof){
- const headers={}
- if(ticket)headers.Authorization='Bearer '+ticket
- if(photoProof)headers['X-Photo-Proof']=photoProof
- if(body)headers['Content-Type']='application/json'
- const ctl=new AbortController()
- const t=setTimeout(()=>ctl.abort(),38000)
+// Only fixed categories and timing data may enter the small, short-lived client outbox.
+const outboxName='juqi-reports-v1:'+deviceScope
+const dayMs=86400000,requestCap=28000
+const stagesAllowed=['github.check','github.read','github.write','github.photo','github.backup','cos.guard','cos.read','cos.write','cos.sign','request','client']
+const typesAllowed=['network','timeout','busy','upstream','denied','format','conflict','storage','server']
+const operationName=(path,body)=>path==='/update'?(body?.image?'upload':'save'):path.startsWith('/records')?(path.includes('history=')?'history':'sync'):path==='/media-index'?'album':path==='/media-links'?'links':path.startsWith('/photos/')?'photo':path.startsWith('/thumbs/')?'preview':'login'
+const capError=()=>Object.assign(Error('网络响应较慢，请稍后重试'),{type:'timeout',stage:'client',retryable:true})
+let pendingReports=[],sendingReports=false,retryNotice=null,reportAfter=0
+function persistReports(){
+ pendingReports=pendingReports.filter(x=>x.time>Date.now()-dayMs).slice(-12)
  try{
-   const result=await fetch(endpoint+path+(['/login','/resume','/update'].includes(path)?'?lite=1&covers=1':''),{headers,method:body?'POST':'GET',body:body?JSON.stringify(body):undefined,credentials:'omit',cache:'no-store',redirect:'error',signal:ctl.signal})
-   if(!result.ok){
-     if(result.status===401){if(path==='/resume')await forgetDevice();if(ticket){ticket='';location.reload()}}
-     const problem=await result.json().catch(()=>({}))
-     if(result.status===401&&path==='/login')problem.message='口令不正确'
-     if(result.status===401&&path==='/resume')problem.message='设备登录已过期，请重新输入口令'
-     throw Object.assign(Error(problem.message||'服务暂时不可用，请稍后重试'),{status:result.status})
-   }
-   if(path.includes('/photos/')||path.includes('/thumbs/')){
-     const bytes=new Uint8Array(await result.arrayBuffer())
-     let s=''
-     for(let i=0;i<bytes.length;i+=16000)s+=String.fromCharCode(...bytes.slice(i,i+16000))
-     return btoa(s)
-   }
-   return result.json()
- }finally{clearTimeout(t)}
+  if(pendingReports.length)localStorage.setItem(outboxName,JSON.stringify(pendingReports))
+  else localStorage.removeItem(outboxName)
+ }catch{}
 }
+try{
+ const raw=JSON.parse(localStorage.getItem(outboxName)||'[]')
+ if(Array.isArray(raw))pendingReports=raw.filter(x=>x&&Array.isArray(x.errors)&&x.time<=Date.now())
+}catch{}
+persistReports()
+async function flushReports(){
+ if(!ticket||leaving||sendingReports||!pendingReports.length||navigator.onLine===false||Date.now()<reportAfter)return
+ sendingReports=true
+ try{
+  persistReports()
+  for(const item of pendingReports.slice(0,3)){
+   if(!ticket||leaving)break
+   const ctl=new AbortController(),timer=setTimeout(()=>ctl.abort(),4000)
+   try{
+    const r=await fetch(endpoint+'/diagnostics',{method:'POST',credentials:'omit',cache:'no-store',redirect:'error',
+     headers:{Authorization:'Bearer '+ticket,'Content-Type':'application/json'},body:JSON.stringify(item),signal:ctl.signal})
+    if(!r.ok&&![400,404,413].includes(r.status)){reportAfter=Date.now()+60000;break}
+    pendingReports=pendingReports.filter(x=>x.id!==item.id)
+    persistReports()
+   }catch{reportAfter=Date.now()+60000;break}finally{clearTimeout(timer)}
+  }
+ }finally{sendingReports=false}
+}
+window.addEventListener('online',flushReports)
+function budget(){return {until:Date.now()+requestCap,retries:0}}
+function waitForRetry(ms){return new Promise(resolve=>setTimeout(resolve,ms))}
+async function call(path,body,photoProof,limit=budget()){
+ const action=operationName(path,body),url=endpoint+path+(['/login','/resume','/update'].includes(path)?'?lite=1&covers=1':'')
+ const readImage=action==='preview'||action==='photo',eligible=!readImage&&action!=='links'
+ const id=crypto.randomUUID(),started=Date.now(),errors=[]
+ const payload=body?JSON.stringify(body):undefined
+ const signed=!!ticket
+ let attempts=0,ok=false
+ try{
+  for(;;){
+   if(leaving||signed&&!ticket)throw Error('请重新登录')
+   const remaining=limit.until-Date.now()
+   if(remaining<=0)throw capError()
+   const entered=Date.now()
+   attempts++
+   const headers={'X-Juqi-Trace':id,'X-Juqi-Attempt':String(attempts)}
+   if(ticket)headers.Authorization='Bearer '+ticket
+   if(photoProof)headers['X-Photo-Proof']=photoProof
+   if(body)headers['Content-Type']='application/json'
+   const ctl=new AbortController()
+   const timer=setTimeout(()=>ctl.abort(),Math.min(remaining,eligible?16000:requestCap))
+   let problem,delay=0
+   try{
+    const r=await fetch(url,{headers,method:body?'POST':'GET',body:payload,credentials:'omit',cache:'no-store',redirect:'error',signal:ctl.signal})
+    if(!r.ok){
+     const detail=await r.json().catch(()=>({}))
+     if(r.status===401){
+      if(path==='/resume')await forgetDevice()
+      if(ticket){ticket='';location.reload()}
+     }
+     const authMsg=r.status===401?(path==='/login'?'口令不正确':'设备登录已过期，请重新输入口令'):''
+     const retryAfter=r.headers.get('Retry-After')
+     const retryFloor=retryAfter?(Number.isFinite(Number(retryAfter))?1000*Number(retryAfter):Date.parse(retryAfter)-Date.now()):0
+     const temporary=[408,429,500,502,503,504].includes(r.status)&&!(r.status===429&&action==='login')
+     throw Object.assign(Error(authMsg||detail?.message||'服务暂时不可用，请稍后重试'),{
+      status:r.status,type:typesAllowed.includes(detail?.type)?detail.type:'upstream',
+      stage:stagesAllowed.includes(detail?.stage)?detail.stage:'request',
+      upstream:Number.isInteger(detail?.upstream)?detail.upstream:0,
+      retryable:temporary&&detail?.retryable!==false,retryFloor:retryFloor||0})
+    }
+    if(readImage){
+     const bytes=new Uint8Array(await r.arrayBuffer())
+     let raw=''
+     for(let i=0;i<bytes.length;i+=16000)raw+=String.fromCharCode(...bytes.subarray(i,i+16000))
+     ok=true
+     return btoa(raw)
+    }
+    const data=await r.json()
+    ok=true
+    return data
+   }catch(e){
+    problem=e.status?e:ctl.signal.aborted?capError():Object.assign(Error('网络连接异常，请稍后重试'),{
+     type:e instanceof SyntaxError?'format':'network',stage:'client',retryable:true})
+    if(problem.status&&problem.status<500&&![408,429].includes(problem.status))throw problem
+    errors.push({stage:problem.stage,type:problem.type,status:problem.status||0,upstream:problem.upstream||0,ms:Date.now()-entered})
+    delay=Math.max(problem.retryFloor||0,limit.retries===0?2000:5000)
+    if(!eligible||!problem.retryable||limit.retries>=2||Date.now()+delay+1200>=limit.until)throw problem
+   }finally{clearTimeout(timer)}
+   limit.retries++
+   if(limit.retries===2&&retryNotice&&['save','upload'].includes(action))retryNotice()
+   await waitForRetry(delay)
+   if(document.hidden&&action==='upload')throw problem
+  }
+ }finally{
+  if(errors.length&&!leaving){
+   pendingReports.push({id,action,attempts,time:started,ms:Date.now()-started,outcome:ok?'recovered':'failed',errors})
+   persistReports();void flushReports()
+  }else if(ok&&pendingReports.length&&['login','sync','save','upload'].includes(action))void flushReports()
+ }
+}
+
+// Isolated from device login. One transaction per prepared image, never entire batches or raw files.
+const uploadDb='juqi-uploads-v1:'+deviceScope
+function pendingTx(mode,job){
+ return new Promise((resolve,reject)=>{
+  let db,done=false,tx
+  function end(value,error=false){
+   if(done)return
+   done=true;clearTimeout(timer);db?.close()
+   if(error)reject(Error('本机暂存不可用'))
+   else resolve(value)
+  }
+  const timer=setTimeout(()=>{try{tx?.abort()}catch{}end(null,true)},3000)
+  try{
+   const request=indexedDB.open(uploadDb,1)
+   request.onupgradeneeded=()=>request.result.createObjectStore('drafts',{keyPath:'operation'})
+   request.onerror=request.onblocked=()=>end(null,true)
+   request.onsuccess=()=>{
+    db=request.result
+    if(done){db.close();return}
+    try{
+     tx=db.transaction('drafts',mode)
+     const op=job(tx.objectStore('drafts'))
+     tx.onabort=()=>end(null,true)
+     tx.oncomplete=()=>end(op?.result)
+    }catch{end(null,true)}
+   }
+  }catch{end(null,true)}
+ })
+}
+async function readDraftList(){
+ const items=[]
+ await pendingTx('readwrite',store=>{
+  const cursor=store.openCursor()
+  cursor.onsuccess=()=>{
+   const row=cursor.result
+   if(!row)return
+   const {id,hash,created,operation,startedRevision}=row.value
+   if(!Number.isSafeInteger(created)||created<=Date.now()-dayMs||created>Date.now()+60000||
+    !/^[a-zA-Z0-9_-]{1,60}$/.test(id)||!/^[a-f0-9]{64}$/.test(hash)||!/^[a-f0-9-]{36}$/.test(operation)||
+    !Number.isSafeInteger(startedRevision))row.delete()
+   else items.push({id,hash,created,operation,startedRevision})
+   row.continue()
+  }
+ })
+ return items.sort((a,b)=>a.created-b.created)
+}
+const initialDraftList=endpoint?readDraftList().catch(()=>[]):Promise.resolve([])
+async function clearQueueData(){
+ pendingReports=[];persistReports()
+ await pendingTx('readwrite',s=>s.clear()).catch(()=>{})
+}
+
 async function start(mode,remembered=null){
  if(starting)return
  starting=true
@@ -121,7 +259,7 @@ async function start(mode,remembered=null){
      if(remember.checked){if(!await rememberDevice(snap,device)){await forgetDevice();setTimeout(()=>toast('此浏览器未能记住设备，本次登录仍可用'),600)}}
      else await forgetDevice()
     }
-    ticket=snap.session;delete snap.session
+    ticket=snap.session;delete snap.session;void flushReports()
     let deadline=Date.now()+snap.lifetime
     const end=()=>{ticket='';location.reload()}
     let refreshing=false
@@ -219,35 +357,39 @@ function waitToParse(b){
 
    const directory=snap.members
    if(!Array.isArray(directory.core)||directory.core.length>8||directory.core.some(p=>typeof p!=='string'||!/^[\p{L}0-9_-]{1,30}$/u.test(p))||![directory.aliases,directory.partners].every(a=>a&&typeof a==='object'&&Object.values(a).every(t=>typeof t==='string')))throw Error('成员资料格式错误')
+   let lastWrite=null
    const syncService={
      write:async(id,record)=>{
        const expected=snap.versions[id]||0
        const action=record===null?'delete':expected?(snap.records.some(r=>r.id===id)?'edit':'restore'):'add'
-       const fresh=await call('/update',{operation:crypto.randomUUID(),id,action,record,expected})
+       const signature=JSON.stringify([id,action,expected,record])
+       if(lastWrite?.signature!==signature)lastWrite={signature,operation:crypto.randomUUID()}
+       const fresh=await call('/update',{operation:lastWrite.operation,id,action,record,expected})
        replaceState(fresh)
+       lastWrite=null
      },
      // Only photo additions can be replayed safely. Keep one operation ID per file
      // and reuse the server record as-is. The SCF computes and appends its digest.
-     appendPhoto:async(id,hash,picture)=>{
-       const operation=crypto.randomUUID()
+     appendPhoto:async(id,hash,picture,operation=crypto.randomUUID(),startedRevision=snap.revision)=>{
+       const limit=budget()
        for(let attempt=0;attempt<4;attempt++){
          const record=snap.records.find(r=>r.id===id)
-         if(!record)throw Error('这场聚会已被删除，已停止上传')
+         if(!record)throw Object.assign(Error('这场聚会已被删除，已停止上传'),{removed:true})
          if(partialAlbum(record))await fillAlbum(id)
          if(record.photos.includes(hash))return
          if(record.photos.length>=60)throw Error('这场聚会已满 60 张，已停止上传')
          try{
-           const result=await call('/update',{operation,id,action:'edit',expected:snap.versions[id],record,...picture})
+           const result=await call('/update',{operation,id,action:'edit',expected:snap.versions[id],record,startedRevision,...picture},undefined,limit)
            replaceState(result)
-           if(!snap.records.find(r=>r.id===id)?.photos.includes(hash))throw Error('照片已被移除，未再次添加')
+           if(!snap.records.find(r=>r.id===id)?.photos.includes(hash))throw Object.assign(Error('照片已被移除，未再次添加'),{removed:true})
            return
          }catch(err){
            // A racing GitHub media creation can also report a not-yet-visible file.
            if(err.status!==409&&!(err.status===404&&err.message==='找不到照片'&&attempt===0))throw err
            if(attempt>0)await new Promise(resolve=>setTimeout(resolve,120*attempt+Math.random()*180))
-           replaceState(await call('/records?lite=1'))
+           replaceState(await call('/records?lite=1',undefined,undefined,limit))
            const latest=snap.records.find(r=>r.id===id)
-           if(!latest)throw Error('这场聚会已被删除，已停止上传')
+           if(!latest)throw Object.assign(Error('这场聚会已被删除，已停止上传'),{removed:true})
            if(latest.photos.includes(hash))return
            if(latest.photos.length>=60)throw Error('这场聚会已满 60 张，已停止上传')
          }
@@ -259,7 +401,7 @@ function waitToParse(b){
    function replaceState(fresh){
       if(fresh.revision<snap.revision)return
       const checked=readBundle({...fresh,format:'djql-1'})
-      Object.assign(snap,fresh);all=checked.data;log=checked.changes;pruneImages(all)
+      Object.assign(snap,fresh);all=checked.data;log=checked.changes;pruneImages(all);if(!workingPhoto)void reconcileDrafts()
    }
    let busy=false
    async function saveCloud(id,next){
@@ -267,10 +409,11 @@ function waitToParse(b){
      busy=true
      toast('正在保存…')
      try{
+      retryNotice=()=>toast('网络波动，正在重试')
       await syncService.write(id,next)
       close();resetFrame();redrawAtAnchor();toast('已同步')
      }catch(e){toast(e.message)}
-     finally{busy=false}
+     finally{busy=false;retryNotice=null}
    }
    const releases=[{"version":"v1.1","title":"照片墙与分享","date":"2026-12-17","items":["优化首页加载速度与浏览流畅度。","新增照片墙，支持按时间、人物、地点和活动筛选。","新增单场聚会分享，支持通过链接直达详情。","支持自动同步与下拉刷新。"]},{"version":"v1.0","title":"首次发布","date":"2026-12-17","items":["记录一次聚齐，点选人物、地点和 emoji，也可以直接粘贴一行记录。","按时间、人物、地点和活动筛选，点进统计数字就能回看对应的聚会。","在双人记录里自由选择人物，查看同场次数、最近同场日期和距今天数。","在地图上点亮去过的地方，在历史里翻看大事件和历届青苹果。","点开聚会详情就能贴照片。照片自动压缩，多人同时上传也能合并。"]}]
 
@@ -1739,12 +1882,13 @@ function render(){
  if(page!=='feed'||feedMode!=='photos'){gallery=[];albumMonths=[];wallLayout=null}
  const rr=matched()
  app.innerHTML=`<header><div class="wrap"><button class="brand" data-a="home">${logo}都聚齐了</button><nav class="desktop">${nav('desktop')}</nav><div class="tools">${iBtn('refresh','refresh-cw','同步记录')}${iBtn('search','search','搜索记录')}${iBtn('menu','ellipsis','更多选项')}${btn('add',icon('plus')+'记录','primary desktop')}</div></div></header>
- <main class="wrap">
+ <main class="wrap"><div id="photo-queue" hidden></div>
  ${page==='history'?historyPage(all):`
  ${mapBack&&page==='map'?btn('mapBack',icon('arrow-left',17)+'返回记录','textbtn back'):''}${back?btn('back',icon('arrow-left',17)+'返回'+(back.page==='map'?'地图':'统计'),'textbtn back'):''}
  ${searchOpen||f.q?`<div class="searchbox">${icon('search')}<input type="search" id="q" value="${esc(f.q)}" placeholder="搜索地点、成员、活动、备注…" aria-label="搜索">${iBtn('stopsearch','x','关闭搜索')}</div>`:''}
  ${page==='feed'?viewSwitch():''}<div id="summary" ${page==='feed'&&feedMode==='photos'?'hidden':''}>${summary(rr)}</div><div id="filters">${filters()}</div><div id="content">${content(rr)}</div>`}
  ${releaseFooter()}</main><nav class="mobile">${nav('mobile')}</nav>`
+ showDrafts()
 }
 function content(rr){return page==='stats'?statPage(rr):page==='map'?renderMap(rr):feedMode==='photos'?wall(rr):timeline(rr)}
 function filters(){
@@ -1825,9 +1969,12 @@ function detail(r){
  line('备注',esc(r.note))+`<div class="event-actions">${btn('shareEvent',icon('share',16)+'分享聚会','textbtn',r.id)}</div>`+album(r)+
  (r.raw?`<details><summary>查看录入原文</summary><p>${esc(r.raw)}</p></details>`:''),
  origin?'':btn('remove',icon('trash-2')+'删除','danger',r.id)+primary('edit',icon('pencil',16)+'编辑记录',r.id))
+ if(!workingPhoto)showDrafts()
 }
 const newId=()=>crypto.randomUUID()
+let newRecordId=''
 function editForm(r=null){
+ if(!r)newRecordId=newId()
  if(r?.kind==='history')return detail(r)
  editing=r?clone(r):{id:'',start:today(),end:today(),kind:'meet',people:[],locations:[],cities:[],tags:[],note:'',raw:'',missing:[],extra:'',count:null}
  drawForm()
@@ -1934,7 +2081,7 @@ function commit(){
  const count=null
  const r=sanitize({...editing,start:v('start'),end:v('end')||v('start'),kind,count,people,locations:locationList(v('otherCity')),tags,note,missing,extra})
  if(!editing.id){feedMode='list';f=initial();page='feed';back=null;goTop()}
- const id=editing.id||newId()
+ const id=editing.id||newRecordId||newId()
  mutate(id,{...r,id})
 }
 
@@ -2310,6 +2457,141 @@ async function openPhoto(id,pos,wallIndex=null){
  }
 }
 
+const drafts=new Map()
+let expireTimer=0
+const waitingFor=id=>[...drafts.values()].filter(d=>d.id===id)
+const digestPhoto=async image=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',Uint8Array.from(atob(image),c=>c.charCodeAt(0)))),x=>x.toString(16).padStart(2,'0')).join('')
+async function removeDraft(d){
+ drafts.delete(d.operation)
+ if(!d.picture){
+  try{await pendingTx('readwrite',s=>s.delete(d.operation))}
+  catch{toast('本机暂存清理失败，下次打开时将重新核对')}
+ }
+}
+function showDrafts(){
+ const root=$('#photo-queue')
+ if(!root)return
+ clearTimeout(expireTimer)
+ root.replaceChildren()
+ const grouped=[...new Set([...drafts.values()].map(d=>d.id))]
+ root.hidden=workingPhoto||grouped.length===0
+ const status=$('#picstatus')
+ if(!workingPhoto&&status?.dataset.queue)status.replaceChildren()
+ for(const id of grouped){
+  const row=get(id),list=waitingFor(id)
+  const box=document.createElement('div')
+  box.className='resume-photos'
+  const title=document.createElement('span')
+  title.textContent=row?row.start.replaceAll('-','.')+' '+titleOf(row)+' · '+list.length+' 张待上传':'聚会已移除 · '+list.length+' 张未上传'
+  box.append(title)
+  const buttons=detailMode=>{
+   const target=document.createElement('span')
+   if(row)target.innerHTML=btn('continuePhotos',detailMode?'继续上传 '+list.length+' 张':'继续上传','textbtn',id)
+   target.insertAdjacentHTML('beforeend',btn('cancelPhotos','取消','textbtn',id))
+   return target
+  }
+  box.append(buttons(false))
+  root.append(box)
+  if(!workingPhoto&&status?.dataset.event===id){
+   status.dataset.queue='1'
+   status.replaceChildren(buttons(true))
+   if(list.some(d=>d.picture))status.append('仅在本页保留，请勿刷新')
+  }
+ }
+ if(drafts.size){
+  const oldest=Math.min(...[...drafts.values()].map(d=>d.created))
+  expireTimer=setTimeout(()=>void reconcileDrafts(),Math.max(1000,oldest+dayMs-Date.now()+10))
+ }
+}
+async function reconcileDrafts(){
+ if(workingPhoto||leaving||!ticket)return
+ for(const d of [...drafts.values()]){
+  if(d.created<=Date.now()-dayMs||!get(d.id)||get(d.id)?.photos?.includes(d.hash))await removeDraft(d)
+ }
+ showDrafts()
+}
+async function initDrafts(){
+ const list=await initialDraftList
+ if(leaving||!ticket)return
+ for(const item of list)if(!drafts.has(item.operation))drafts.set(item.operation,item)
+ await reconcileDrafts()
+}
+async function cancelPhotos(id){
+ const list=waitingFor(id)
+ if(!list.length||workingPhoto||busy||!confirm('取消这 '+list.length+' 张待上传照片？已上传的照片会保留。'))return
+ workingPhoto=true
+ try{for(const item of list)await removeDraft(item)}
+ finally{workingPhoto=false;showDrafts()}
+}
+function pictureStatus(text){
+ const node=$('#picstatus')
+ if(node)node.textContent=text
+}
+async function prepareUpload(id,files){
+ const batch=[]
+ let invalid=0,existing=0
+ for(let i=0;i<files.length;i++){
+  if(leaving||!ticket)break
+  pictureStatus('正在处理 '+(i+1)+' / '+files.length)
+  let picture
+  try{picture=await resizePhoto(files[i])}catch{invalid++;continue}
+  const hash=await digestPhoto(picture.image)
+  if(get(id)?.photos?.includes(hash)||waitingFor(id).some(d=>d.hash===hash)){existing++;continue}
+  if(leaving||!ticket)break
+  const entry={id,hash,created:Date.now(),operation:crypto.randomUUID(),startedRevision:snap.revision}
+  try{await pendingTx('readwrite',s=>s.put({...entry,picture}))}catch{entry.picture=picture}
+  if(leaving||!ticket){await removeDraft(entry);break}
+  batch.push(entry);drafts.set(entry.operation,entry)
+ }
+ return {batch,invalid,existing}
+}
+async function uploadBatch(id,files=null){
+ if(busy||workingPhoto)return toast('正在同步，请稍候')
+ const record=get(id)
+ if(!record)return toast('这场聚会已被删除，已停止上传')
+ if(files&&albumLength(record)+files.length>60)return toast('每场最多 60 张照片，请少选几张')
+ if(files&&waitingFor(id).length)return toast('请先继续或取消待上传的照片')
+ workingPhoto=true
+ let done=0,invalid=0,existing=0
+ try{
+  let batch
+  if(files)({batch,invalid,existing}=await prepareUpload(id,files))
+  else batch=waitingFor(id)
+  for(const item of batch){
+   if(leaving||!ticket)return
+   if(item.created<=Date.now()-dayMs){await removeDraft(item);continue}
+   const current=get(id)
+   if(!current)throw Error('这场聚会已被删除，已停止上传')
+   if(!current.photos.includes(item.hash)){
+    const stored=item.picture?item:await pendingTx('readonly',s=>s.get(item.operation))
+    if(!stored){await removeDraft(item);continue}
+    const {image,thumb}=stored.picture
+    if(!jpeg(image)||!jpeg(thumb)||await digestPhoto(image)!==item.hash)throw Error('暂存照片校验失败，请取消后重新选择')
+    if(!ticket||leaving)return
+    if(document.hidden)throw Error('已暂停，请回到页面继续上传')
+    pictureStatus('正在上传 '+(done+1)+' / '+batch.length)
+    retryNotice=()=>pictureStatus('网络波动，正在重试')
+    try{await remotePhotos.appendPhoto(id,item.hash,{image,thumb},item.operation,item.startedRevision)}
+    catch(e){if(e.removed)await removeDraft(item);throw e}
+    finally{retryNotice=null}
+   }
+   await removeDraft(item)
+   done++
+   redrawAtAnchor()
+   if(get(id))detail(get(id))
+  }
+  if(!batch.length&&get(id))detail(get(id))
+  if(invalid)toast('已处理 '+(done+existing)+' 张，'+invalid+' 张无法读取，请重新选择')
+  else toast('已处理 '+(done+existing)+' 张，相同照片只保留一份')
+ }catch(e){
+  redrawAtAnchor()
+  if(get(id))detail(get(id));else close()
+  const volatile=waitingFor(id).some(d=>d.picture)
+  toast('已完成 '+done+' 张。'+e.message+(invalid?' 另有 '+invalid+' 张无法读取。':'')+(volatile?' 暂存仅在本页有效。':''))
+ }finally{workingPhoto=false;await reconcileDrafts()}
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)void reconcileDrafts()})
+
 async function resizePhoto(file){
  const url=URL.createObjectURL(file),img=new Image()
  try{
@@ -2344,7 +2626,7 @@ function photoMarkup(r,full,print=false){
 function photoStrip(r,print){return `<div class="strip">${photoMarkup(r,false,print)}</div>`}
 function album(r){
  
- return `<section class="album"><div><b>照片${r.photos?.length?' · '+r.photos.length:''}</b>${btn('attach',icon('plus',15)+'贴照片','textbtn',r.id)}</div><div class="tiles">${photoMarkup(r,true)}</div><small id="picstatus">${r.photos?.length?'':'可多选，先压缩再保存。'}</small></section>`
+ return `<section class="album"><div><b>照片${r.photos?.length?' · '+r.photos.length:''}</b>${btn('attach',icon('plus',15)+'贴照片','textbtn',r.id)}</div><div class="tiles">${photoMarkup(r,true)}</div><small id="picstatus" data-event="${esc(r.id)}">${r.photos?.length?'':'可多选，先压缩再保存。'}</small></section>`
 }
 async function fillThumb(img){
  try{
@@ -2379,42 +2661,6 @@ function pickPhotos(id){
  }
  picker.click()
 }
-async function uploadBatch(id,files){
-  if(busy||workingPhoto)return toast('正在同步，请稍候')
-  if(albumLength(get(id))+files.length>60)return toast('每场最多 60 张照片，请少选几张')
-  workingPhoto=true
-  let done=0
-  try{
-   for(const file of files){
-    const current=get(id)
-    if(!current)throw Error('记录不存在')
-    const status=$('#picstatus')
-    if(status)status.textContent='正在处理 '+(done+1)+' / '+files.length
-    const picture=await resizePhoto(file)
-    const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',Uint8Array.from(atob(picture.image),c=>c.charCodeAt(0)))),x=>x.toString(16).padStart(2,'0')).join('')
-    if(!current.photos?.includes(hash)){
-     await remotePhotos.appendPhoto(id,hash,picture);redrawAtAnchor()
-    }
-    done++;detail(get(id))
-   }
-   toast('已处理 '+done+' 张，相同照片只保留一份')
-  }catch(e){
-   redrawAtAnchor()
-   if(get(id)){
-    detail(get(id))
-    const extra=$('#picstatus')
-    if(extra&&done<files.length){
-     const pending=files.slice(done)
-     const retry=document.createElement('button')
-     retry.className='textbtn'
-     retry.textContent='重试剩余 '+pending.length+' 张'
-     retry.onclick=()=>uploadBatch(id,pending)
-     extra.replaceChildren(retry)
-    }
-   }else close()
-   toast('已完成 '+done+' 张。'+e.message)
-  }finally{workingPhoto=false}
-}
 function exitPhoto(){
  openRequest++
  const box=$('#photoViewer');box.hidden=true;box.innerHTML='';viewer=null
@@ -2439,6 +2685,13 @@ function setupPhotos(){
 }
 function photoActions(k,v){
  if(k==='attach')pickPhotos(v)
+ if(k==='continuePhotos'&&!workingPhoto&&!busy){
+  const r=get(v)
+  if(!r)return toast('这场聚会已被删除，已停止上传')
+  if(!partialAlbum(r))detail(r)
+  void uploadBatch(v)
+ }
+ if(k==='cancelPhotos')void cancelPhotos(v)
  if(k==='lightbox'){const [id,i]=v.split('|');openPhoto(id,+i)}
  if(k==='exitphoto')exitPhoto()
  if(viewer&&(k==='prevphoto'||k==='nextphoto'))movePhoto(k==='prevphoto'?-1:1)
@@ -2769,6 +3022,7 @@ function drawMap(){
 function handle(b){
  const k=b.dataset.a,v=b.dataset.v
  if(!k)return
+ if(busy)return toast("正在保存，请稍候")
  if(workingPhoto)return toast("正在处理照片，请稍候")
  if(k==='shareEvent'){shareEvent(v);return}
  wallAction(k,v)
@@ -2843,7 +3097,7 @@ document.addEventListener('click',ev=>{
  if(b){try{handle(b)}catch(e){toast(e.message)}}
 })
 document.addEventListener('keydown',ev=>{
- if(ev.key==='Escape'&&!sheet.hidden&&!workingPhoto)close()
+ if(ev.key==='Escape'&&!sheet.hidden&&!workingPhoto&&!busy)close()
  if(ev.key==='Enter'&&ev.target.matches('[role="button"]'))handle(ev.target)
  if(ev.key==='Enter'&&ev.target.id==='q')ev.target.blur()
 })
@@ -2865,7 +3119,7 @@ document.addEventListener('change',ev=>{
  if(t.id==='statcity'){statCity=t.value;render()}
 })
 
-render();setupSync();openSharedEvent()
+render();setupSync();openSharedEvent();void initDrafts()
  }catch(e){
    starting=false;ticket='';gateButton.disabled=!endpoint
    explanation.textContent=e.name==='Error'?e.message:'打开失败，请检查网络后重试。'

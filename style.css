@@ -388,3 +388,10 @@ html,body{overscroll-behavior-y:contain}
 .stage .picture-progress,.stage .picture-retry{position:absolute;bottom:12px;background:#101915c9;color:white;padding:8px 14px;border-radius:22px;font-size:13px}
 .stage .picture-progress{font-size:0;width:22px;height:22px;padding:0;border:2px solid #ffffff66;border-top-color:white;animation:sync-turn .86s linear infinite;pointer-events:none}
 @media(prefers-reduced-motion:reduce){.stage .picture-progress{animation:none}}
+#photo-queue{margin:0 0 14px}
+.resume-photos{display:flex;align-items:center;flex-wrap:wrap;gap:2px 8px;justify-content:space-between;padding:4px 12px;background:var(--mint);border-radius:12px;font-size:14px}
+.resume-photos+.resume-photos{margin-top:6px}
+.resume-photos>span:first-child{overflow-wrap:anywhere;min-width:0;flex:1 1 148px}
+.resume-photos>span:last-child,#picstatus[data-queue] span{display:inline-flex;align-items:center;gap:12px}
+.resume-photos .textbtn,#picstatus .textbtn{padding:4px 1px;min-height:42px;font-size:14px}
+.resume-photos [data-a=cancelPhotos],#picstatus [data-a=cancelPhotos]{color:var(--muted)}
