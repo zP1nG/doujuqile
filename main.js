@@ -82,7 +82,7 @@ async function tryResume(){
 
 // Only fixed categories and timing data may enter the small, short-lived client outbox.
 const outboxName='juqi-reports-v1:'+deviceScope
-const dayMs=86400000,requestCap=28000
+const dayMs=86400000,requestCap=60000,attemptCap=38000
 const stagesAllowed=['github.check','github.read','github.write','github.photo','github.backup','cos.guard','cos.read','cos.write','cos.sign','request','client']
 const typesAllowed=['network','timeout','busy','upstream','denied','format','conflict','storage','server']
 const operationName=(path,body)=>path==='/update'?(body?.image?'upload':'save'):path.startsWith('/records')?(path.includes('history=')?'history':'sync'):path==='/media-index'?'album':path==='/media-links'?'links':path.startsWith('/photos/')?'photo':path.startsWith('/thumbs/')?'preview':'login'
@@ -140,7 +140,7 @@ async function call(path,body,photoProof,limit=budget()){
    if(photoProof)headers['X-Photo-Proof']=photoProof
    if(body)headers['Content-Type']='application/json'
    const ctl=new AbortController()
-   const timer=setTimeout(()=>ctl.abort(),Math.min(remaining,eligible?16000:requestCap))
+   const timer=setTimeout(()=>ctl.abort(),Math.min(remaining,attemptCap))
    let problem,delay=0
    try{
     const r=await fetch(url,{headers,method:body?'POST':'GET',body:payload,credentials:'omit',cache:'no-store',redirect:'error',signal:ctl.signal})
