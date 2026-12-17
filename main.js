@@ -80,9 +80,10 @@ async function tryResume(){
  }finally{if(!starting)gateButton.disabled=false}
 }
 
-async function call(path,body){
+async function call(path,body,photoProof){
  const headers={}
  if(ticket)headers.Authorization='Bearer '+ticket
+ if(photoProof)headers['X-Photo-Proof']=photoProof
  if(body)headers['Content-Type']='application/json'
  const ctl=new AbortController()
  const t=setTimeout(()=>ctl.abort(),38000)
@@ -131,7 +132,7 @@ async function start(mode,remembered=null){
        const existing=await deviceStorage('read')
        if(existing?.signer){
         const fresh=await resume(existing)
-        if(!leaving){ticket=fresh.session;deadline=Date.now()+fresh.lifetime}
+        if(!leaving){ticket=fresh.session;snap.photoProofs=fresh.photoProofs;deadline=Date.now()+fresh.lifetime}
        }
       }catch{}finally{
        refreshing=false
@@ -253,7 +254,7 @@ function waitToParse(b){
        }
        throw Error('同时上传的人较多，已同步最新照片，请重试剩余照片')
      },
-     photo:(id,small)=>call((small?'/thumbs/':'/photos/')+id)
+     photo:(id,small)=>call((small?'/thumbs/':'/photos/')+id,undefined,snap.photoProofs?.[id])
    }
    function replaceState(fresh){
       if(fresh.revision<snap.revision)return
@@ -2111,7 +2112,8 @@ async function fetchAlbums(){
  if([...albumRequests.values()].some(x=>x.queued))batchTimer=setTimeout(fetchAlbums,25)
  if(!jobs.length)return
  try{
-  const {albums}=await call('/media-index',{events:jobs.map(({id,version})=>({id,version}))})
+  const issuedFor=ticket
+  const {albums,photoProofs}=await call('/media-index',{events:jobs.map(({id,version})=>({id,version}))})
   for(const job of jobs){
    const {id,version}=job
    const row=get(id),source=snap.records.find(r=>r.id===id)
@@ -2119,6 +2121,10 @@ async function fetchAlbums(){
    if(!row||!source||snap.versions[id]!==version||!Array.isArray(list)||list.length!==albumLength(row)||list.length>60||
       !list.every(x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x))||!row.photos.every((x,i)=>list[i]===x)){
     job.reject(Error('照片已变化，请同步后重试'));continue
+   }
+   if(ticket===issuedFor&&photoProofs){
+    snap.photoProofs??={}
+    for(const key of list)if(photoProofs[key])snap.photoProofs[key]=photoProofs[key]
    }
    row.photos=list.slice();source.photos=list.slice()
    delete row.photoCount;delete source.photoCount
@@ -2189,7 +2195,8 @@ function flushLinks(){
   const list=jobs.filter(x=>x.small===small)
   while(list.length){
    const group=list.splice(0,30)
-   call('/media-links',{ids:group.map(x=>x.id),small}).then(({urls})=>{
+   const ids=group.map(x=>x.id),proofs=ids.map(id=>snap.photoProofs?.[id])
+   call('/media-links',{ids,small,...(proofs.every(Boolean)?{proofs}:{})}).then(({urls})=>{
     for(const job of group)job.resolve(urls?.[job.id]||null)
    }).catch(()=>group.forEach(job=>job.resolve(null)))
   }
