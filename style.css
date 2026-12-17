@@ -334,3 +334,14 @@ input[type=date]{-webkit-appearance:none;appearance:none;min-width:0;text-align:
  .pair-choice b{font-size:14px}
  .pair-choice small{font-size:11px}
 }
+
+footer{padding:20px 0 5px}
+footer button{min-height:44px;padding:0 14px;border-radius:10px;color:#61746b;font-size:13px}
+footer button:hover,footer button:focus-visible{color:var(--green)}
+.release+.release{border-top:1px solid var(--line);margin-top:20px;padding-top:20px}
+.release h3{display:flex;align-items:center;gap:9px;margin:4px 0 14px;font-size:16px;flex-wrap:wrap}
+.release h3 span{margin-left:0;font-size:14px;line-height:1.4;padding:3px 9px;border-radius:8px;color:#006748;background:#e4f4ec}
+.release time{margin-left:auto;color:var(--muted);font-size:12px;font-weight:450}
+.release ul{padding-left:19px;margin:0;font-size:15px;line-height:1.65}
+.release li+li{margin-top:10px}
+.release li::marker{color:#11805c}
