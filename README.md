@@ -93,7 +93,7 @@ npm run package
 | 认证、记录写入和存储 | shared/api/proxy.mjs、records.mjs、connect.mjs、dual.mjs、cos.mjs、maintenance.js |
 | 打包与版本 | scripts/shared-build.js、web-entry.mjs、releases.mjs、package.mjs、shared/web/CHANGELOG.md |
 
-前端构建产物位于 online/private/release/pages。只发布这九项公开文件，保留旧版 geo.json 兼容旧页面。两个函数 ZIP 只能上传至对应的私有云函数。上版网页回退点为 [v1.0 稳定提交](https://github.com/zP1nG/doujuqile/commit/d33131f7813854439d4ae8393fcbfa838bfddc61)。热更新保留应用版本号，脚本和样式的指纹随内容变化。
+前端构建产物位于 online/private/release/pages。只发布这十三项公开文件，保留旧版 geo.json 兼容旧页面。两个函数 ZIP 只能上传至对应的私有云函数。上版网页回退点为 [v1.0 稳定提交](https://github.com/zP1nG/doujuqile/commit/d33131f7813854439d4ae8393fcbfa838bfddc61)。热更新保留应用版本号，脚本和样式的指纹随内容变化。
 
 ### 加载、同步与分享
 
@@ -123,7 +123,7 @@ npm run package
 
 - 本地预览可在仓库根目录运行 `python3 -m http.server 8080 --bind 127.0.0.1`，打开 `http://127.0.0.1:8080/`。预览只能查看登录页。联调请连接自己的测试云函数并配置对应来源。
 - GitHub 仓库中选择 Settings → Pages → Deploy from a branch → main → / (root)。保留静态资源的相对路径，使页面在项目子目录下也能运行。
-- `index.html` 负责登录入口，`main.js` 负责解析、统计、地图、相册和通信，`style.css` 负责手机和电脑布局，`atlas.json` 和 `locations.json` 按需提供地图和地名索引。资源许可见 [NOTICE.txt](NOTICE.txt)。
+- `index.html` 负责登录入口，`main.js` 负责解析、统计、地图、相册和通信，`style.css` 负责手机和电脑布局，`atlas.json` 和 `locations.json` 按需提供地图和地名索引。浏览器图标复用首页的青苹果，桌面标签和手机浏览器使用 SVG、ICO 或 PNG，iOS 主屏幕使用 180 像素图标。图标使用项目相对地址和独立的缓存版本号。资源许可见 [NOTICE.txt](NOTICE.txt)。
 
 ### 2. 准备私有数据
 
@@ -137,7 +137,7 @@ npm run package
 
 正常看图时，服务验证会话和照片证明，不为每个图片重复拉取聚会数据。旧网页缺少证明时按原方式检查当前记录。直读开启时，网页向 `POST /media-links` 批量申请同尺寸的图片链接，每次最多 30 张，限时 120 秒。手机只向 COS 发送不带网站登录信息的 GET。直读失败时会改走云函数，由它再尝试读取 COS，缺失、暂时不可达或图片校验失败时从 GitHub 私有库回退。检测到存储桶公开则拒绝服务。未完成第二份备份的新图在 COS 不可用时可能暂时无法打开。GitHub 仍承担主记录读取，双存无法替代主记录的可用性。
 
-定时任务将已提交引用的压缩图和缩略图补齐到第二处。两份使用同一个大图内容摘要。缺一份时从正确副本补齐，已有内容冲突则停下检查。定时器按北京时间每天凌晨 3 点触发。每批最多检查 100 组，接近执行时限即保存进度，积压时可手动补跑。记录立即生效，第二份照片存在延迟。用 `juqi/maintenance/daily/YYYY-MM-DD.json` 检查北京时间当日的完成状态，再用函数监控核对触发次数。定时器健康不等于所有照片均已备份。
+定时任务将已提交引用的压缩图和缩略图补齐到第二处。两份使用同一个大图内容摘要。缺一份时从正确副本补齐，已有内容冲突则停下检查。定时器按北京时间每天凌晨 3 点触发。备份函数执行上限为 900 秒，通常在第 780 秒停止接新组，留出 120 秒收尾。每批最多检查 100 组，完成后提前退出，积压项在下次运行时从进度标记继续。记录立即生效，第二份照片存在延迟。用 `juqi/maintenance/daily/YYYY-MM-DD.json` 检查北京时间当日的完成状态，再用函数监控核对触发次数。定时器健康不等于所有照片均已备份。
 
 事件函数使用独立的仓库精细授权，执行方法为 `maintenance.main_handler`，不开公网 URL。角色只允许本桶 GetBucketACL 以及 juqi/ 对象的 GetObject、PutObject。桶为私有读写、单 AZ，禁用额外日志投递。手动检查使用 `{"job":"bootstrap"}` 或 `{"job":"audit"}`，每批最多 12 组。核实 remaining 和 failed 均为零，抽检大图、预览与记录快照，再确认完成。实际服务名、版本与切换流程见私有维护手册。
 
